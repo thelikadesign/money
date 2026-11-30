@@ -67,6 +67,13 @@ main>*:nth-child(2){animation-delay:.04s}main>*:nth-child(3){animation-delay:.08
 .hero .upd button{color:var(--accent);font-weight:600;font-size:13px;padding:4px 0}
 .hero .upd .err{color:var(--warn)}
 .hint.warn{color:var(--warn);padding:0 6px}
+.split{display:flex;gap:2px;height:12px;border-radius:6px;overflow:hidden;margin:4px 0 14px}
+.split i{display:block;min-width:4px}
+.split-legend .lg{display:flex;align-items:center;gap:9px;padding:7px 0;border-bottom:1px solid var(--line)}
+.split-legend .lg:last-child{border-bottom:0}
+.bar{height:6px;border-radius:3px;background:var(--surface-2);margin:6px 0 4px;overflow:hidden}
+.bar i{display:block;height:100%;border-radius:3px;background:var(--accent)}
+.row[aria-pressed="true"]{background:var(--accent-tint)}
 .accts{display:flex;gap:10px;overflow-x:auto;margin:14px -16px 0;padding:0 16px 4px;scrollbar-width:none;scroll-snap-type:x proximity}
 .accts::-webkit-scrollbar{display:none}
 .acct{flex:0 0 158px;text-align:left;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:14px;display:flex;flex-direction:column;gap:6px;scroll-snap-align:start;backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);transition:background .15s,border-color .15s}
@@ -300,7 +307,7 @@ function load(){
 }
 function migrate(s){
   s.cats=s.cats||[];for(const c of DEFAULT_CATS)if(!s.cats.some(x=>x.id===c.id)){const i=s.cats.findIndex(x=>x.k===c.k&&(x.id==='other'||x.id==='other_in'));s.cats.splice(i<0?s.cats.length:i,0,{...c});}
-  s.rules=s.rules||{};s.accounts=s.accounts||{};s.rates=s.rates||{};s.deleted=s.deleted||[];s.banks=s.banks||{};s.partNames=s.partNames||{};s.recurHide=s.recurHide||{};s.tax=Object.assign({firstYear:null,coef:0.75,jovem:true,expected:{},installment:0,advance:0,pocket:''},s.tax||{});
+  s.rules=s.rules||{};s.accounts=s.accounts||{};s.rates=s.rates||{};s.deleted=s.deleted||[];s.banks=s.banks||{};s.partNames=s.partNames||{};s.recurHide=s.recurHide||{};s.plan=Object.assign({cushion:{months:6,amount:0,pct:20,pocket:'',saved:0},goals:[]},s.plan||{});s.tax=Object.assign({firstYear:null,coef:0.75,jovem:true,expected:{},installment:0,advance:0,pocket:''},s.tax||{});
   s.sync=Object.assign({url:'',key:'',last:'',err:''},s.sync||{});
   for(const t of s.tx)if(!t.acct)t.acct=t.src==='manual'?'manual':'revolut';
   s.tx=s.tx.filter(t=>!(t.src==='sync'&&beforeStart(t.acct,t.date)));
@@ -480,11 +487,11 @@ function render(keep){
   if(UI.acct&&!acctIds().includes(UI.acct))UI.acct=null;
   showBank=!UI.acct&&acctIds().length>1;
   if(!UI.month)UI.month=thisMonth();
-  view.innerHTML=UI.tab==='overview'?renderOverview():UI.tab==='tx'?renderTx():UI.tab==='tax'?renderTax():renderMore();
+  view.innerHTML=UI.tab==='overview'?renderOverview():UI.tab==='tx'?renderTx():UI.tab==='plan'?renderPlan():renderMore();
   document.getElementById('tabs').innerHTML=[
     ['overview','Обзор','<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5V12l6 4.5" stroke-linecap="round"/></svg>'],
     ['tx','Операции','<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 7h14M5 12h14M5 17h9"/></svg>'],
-    ['tax','Налоги','<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6.5 17.5l11-11"/><circle cx="7.5" cy="7.5" r="2.3"/><circle cx="16.5" cy="16.5" r="2.3"/></svg>'],
+    ['plan','План','<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5a8.5 8.5 0 1 0 8.5 8.5H12z"/><path d="M15 3.9A8.5 8.5 0 0 1 20.1 9H15z"/></svg>'],
     ['more','Ещё','<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="6" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="18" cy="12" r="1.9"/></svg>']
   ].map(([id,n,svg])=>`<button class="${UI.tab===id?'on':''}" data-tab="${id}">${svg}${n}</button>`).join('');
   view.classList.toggle('still',!!keep);
@@ -631,32 +638,120 @@ function taxDeadlines(year){
   return out.sort((a,b)=>a.date.localeCompare(b.date));
 }
 function pocketBalance(){const id=S.tax.pocket;if(!id)return null;for(const a of Object.values(S.accounts))for(const p of a.parts||[])if(p.id===id)return {bal:p.bal,name:S.partNames[id]||p.name};return null;}
-function renderTax(){
+/* ============ план: куда разложить доход ============ */
+// Пришёл доход от работы: сначала налоги, потом подушка безопасности, потом цели, остальное можно тратить.
+// Приложение только подсказывает суммы, деньги перекладываешь сама.
+const PLAN_COLORS={ss:'p8',irs:'p2',cushion:'p3',free:'ink-3'};
+const GOAL_COLORS=['p1','p7','p5','p9','p13','p10','p6','p4'];
+function partBal(id){if(!id)return null;for(const a of Object.values(S.accounts))for(const p of a.parts||[])if(p.id===id)return p.bal;return null;}
+function partLabel(id){for(const a of Object.values(S.accounts))for(const p of a.parts||[])if(p.id===id)return (S.partNames[id]||p.name);return '';}
+function pocketOptions(sel){const out=[];for(const a of accountsList())for(const p of a.parts||[])if(p.id&&p.type==='pocket')out.push(`<option value="${esc(p.id)}" ${sel===p.id?'selected':''}>${esc((S.partNames[p.id]||p.name)+' · '+bankOf(a.id).name+' · '+fmt(p.bal))}</option>`);return out;}
+// Средние траты в месяц за последние три полных месяца
+function avgSpend(){
+  const now=today();const months=[addMonths(now.slice(0,7),-1),addMonths(now.slice(0,7),-2),addMonths(now.slice(0,7),-3)];
+  let sum=0,n=0;for(const m of months){const st=monthStats(m);if(st.count){sum+=st.exp;n++;}}
+  return n?sum/n:0;
+}
+function cushionState(){
+  const c=S.plan.cushion;const spend=avgSpend();
+  const target=+c.amount||Math.round((+c.months||6)*spend);
+  const bal=partBal(c.pocket);const saved=bal!=null?bal:(+c.saved||0);
+  return {target,saved,gap:Math.max(0,target-saved),spend,months:+c.months||6,pct:+c.pct||0};
+}
+function monthsUntil(ym){if(!ym)return null;const [y,m]=ym.split('-').map(Number);const [ty,tm]=today().split('-').map(Number);return Math.max(1,(y-ty)*12+(m-tm));}
+function goalState(g){
+  const bal=partBal(g.pocket);const saved=bal!=null?bal:(+g.saved||0);const gap=Math.max(0,(+g.target||0)-saved);
+  const left=monthsUntil(g.date);return {saved,gap,left,need:left?gap/left:null};
+}
+// Делит сумму A. Возвращает строки для показа.
+function splitIncome(A){
+  const year=taxYear();const exp=expectedIncome(year);const taxReady=!!(S.tax.firstYear&&exp.v);
+  const est=taxReady?taxFor(exp.v,year):null;
+  const rows=[];let left=A;
+  if(est){const ss=A*(est.ss/exp.v),irs=A*(est.irs/exp.v);rows.push({k:'ss',label:'Соцстрах',v:ss,c:PLAN_COLORS.ss});rows.push({k:'irs',label:'IRS',v:irs,c:PLAN_COLORS.irs});left-=ss+irs;}
+  const after=left;const notes=[];
+  // подушка — первая после налогов
+  const cs=cushionState();
+  if(cs.pct&&cs.target){const v=Math.min(after*cs.pct/100,cs.gap);if(v>0)rows.push({k:'cushion',label:'Подушка',v,c:PLAN_COLORS.cushion});left-=v;}
+  // цели: по сроку считаем нужную долю, без срока — заданный процент
+  const monthly=est&&exp.v?exp.v/12*(1-est.rate):(exp.v?exp.v/12:after);
+  const goalRows=[];
+  S.plan.goals.forEach((g,i)=>{const st=goalState(g);if(!st.gap)return;
+    const share=st.need!=null&&monthly>0?Math.min(1,st.need/monthly):(+g.pct||0)/100;
+    let v=Math.min(after*share,st.gap);if(v>0)goalRows.push({k:'g'+i,label:g.name||'Цель',e:g.e,v,c:GOAL_COLORS[i%GOAL_COLORS.length]});});
+  const goalsSum=goalRows.reduce((s,r)=>s+r.v,0);
+  if(goalsSum>left&&goalsSum>0){const k=Math.max(0,left)/goalsSum;goalRows.forEach(r=>r.v*=k);notes.push('Цели не помещаются в этот доход целиком, суммы уменьшены.');}
+  for(const r of goalRows){rows.push(r);left-=r.v;}
+  rows.push({k:'free',label:'Можно тратить',v:Math.max(0,left),c:PLAN_COLORS.free});
+  return {rows,taxReady,rate:est?est.rate:0,notes};
+}
+function splitView(A){
+  const sp=splitIncome(A);const total=sp.rows.reduce((s,r)=>s+r.v,0)||1;
+  return `<div class="split" role="img" aria-label="Как разложить ${fmt(A)}">${sp.rows.filter(r=>r.v>0.5).map(r=>`<i style="flex:${r.v/total};background:var(--${r.c})"></i>`).join('')}</div>
+  <div class="legend split-legend">${sp.rows.map(r=>`<div class="lg"><span class="sw" style="background:var(--${r.c});color:var(--${r.c})"></span><span class="nm">${r.e?r.e+' ':''}${esc(r.label)}</span><span class="am num">${fmt(r.v)}</span><span class="pc num">${Math.round(r.v/A*100)}%</span></div>`).join('')}</div>
+  ${!sp.taxReady?`<button class="banner" data-act="taxsetup" style="margin-top:12px"><span>Настрой налоги, чтобы считать IRS и соцстрах</span><span class="arrow">›</span></button>`:''}
+  ${sp.notes.map(n=>`<p class="hint">${esc(n)}</p>`).join('')}`;
+}
+function progressRow(act,id,e,title,saved,target,sub){
+  const pct=target>0?Math.min(100,saved/target*100):0;
+  return `<button class="row" data-act="${act}" data-id="${id}"><div class="ic">${e}</div><div class="tx"><div class="t">${esc(title)}</div><div class="bar"><i style="width:${pct.toFixed(1)}%"></i></div><div class="s">${esc(sub)}</div></div><div class="a num">${Math.round(pct)}%</div></button>`;
+}
+function renderPlan(){
+  const year=taxYear();const incomes=workIncomes(year);
+  const pick=UI.planIncome&&S.tx.find(t=>t.id===UI.planIncome)||incomes[0];
+  const cs=cushionState();
+  return `<div class="top"><h1>План</h1></div>
+  ${pick?`<div class="hero"><div class="label">Доход ${esc(shortDate(pick.date))} · ${esc(prettyTitle(pick.title))}</div><div class="big num">+${fmt(pick.amount)}</div></div>
+  <div class="card"><h2>Как разложить</h2>${splitView(pick.amount)}</div>`
+  :`<div class="hero"><div class="label">План</div><p class="muted" style="font-size:15px;line-height:1.45;margin-top:6px">Когда придёт доход от работы, здесь появится, сколько отложить на налоги, подушку и цели. Пока можно прикинуть ниже.</p></div>`}
+  <div class="card"><h2>Если придёт</h2><div class="field" style="margin-top:0"><input id="plan-amt" type="number" inputmode="decimal" placeholder="Сумма, €" value="${UI.planAmount||''}" aria-label="Сумма дохода"></div><div id="plan-calc">${+UI.planAmount>0?splitView(+UI.planAmount):''}</div></div>
+  <div class="group"><h3><span>Цели</span><button data-act="goaledit" data-id="" style="color:var(--accent);font-weight:600;text-transform:none;letter-spacing:0">+ Новая</button></h3><div class="list">
+    ${progressRow('cushionedit','','🛟','Подушка безопасности',cs.saved,cs.target,cs.target?`${fmt(cs.saved)} из ${fmt(cs.target)} · ${cs.amount?'':`${cs.months} мес. трат · `}${cs.pct?cs.pct+'% с дохода':'не откладываю'}`:'Настроить')}
+    ${S.plan.goals.map((g,i)=>{const st=goalState(g);return progressRow('goaledit',i,g.e||'🎯',g.name||'Цель',st.saved,+g.target||0,`${fmt(st.saved)} из ${fmt(+g.target||0)}${st.gap?(st.left?` · ${fmt(st.need)} в месяц до ${g.date.split('-').reverse().join('.')}`:` · ${+g.pct||0}% с дохода`):' · накоплено'}`);}).join('')}
+  </div>${!S.plan.goals.length?`<p class="hint">Добавь цель, например машину: сумму и к какому месяцу. Приложение посчитает, сколько откладывать с каждого дохода.</p>`:''}</div>
+  <div class="group"><h3><span>Доходы от работы</span><span class="num">${incomes.length?fmt(incomes.reduce((s,t)=>s+t.amount,0)):''}</span></h3><div class="list">${incomes.length?incomes.slice(0,30).map(t=>`<button class="row" data-act="planpick" data-id="${t.id}" aria-pressed="${pick&&pick.id===t.id}"><div class="ic">💼</div><div class="tx"><div class="t">${esc(prettyTitle(t.title))}</div><div class="s">${shortDate(t.date)}${pick&&pick.id===t.id?' · показан выше':''}</div></div><div class="a num good">+${fmt(t.amount)}</div></button>`).join(''):`<div class="row"><div class="tx"><div class="s">Здесь появятся деньги от компаний и площадок вроде Upwork. Если доход не попал сюда, открой его в «Операциях» и выбери категорию «Фриланс».</div></div></div>`}</div></div>
+  <div class="group"><div class="list"><button class="row" data-act="taxes"><div class="ic">🧾</div><div class="tx"><div class="t">Налоги и сроки</div><div class="s">${S.tax.firstYear&&expectedIncome(year).v?Math.round(taxFor(expectedIncome(year).v,year).rate*100)+'% с дохода · ближайшие платежи':'Настроить'}</div></div><span class="chev">›</span></button></div></div>`;
+}
+function openTaxes(){
   const year=taxYear();const exp=expectedIncome(year);
-  const head=`<div class="top"><h1>Налоги</h1></div>`;
-  if(!S.tax.firstYear||!exp.v)return head+`<div class="empty"><div class="big">🧮</div><p>Приложение подскажет, сколько откладывать на IRS и соцстрах с каждого дохода. Нужно ответить на три вопроса.</p><button class="btn" data-act="taxsetup">Настроить</button></div>`;
-  const est=taxFor(exp.v,year);const paid=ssPaid(year);const reserve=Math.max(0,est.total-paid);
-  const total=accountsList().reduce((s,a)=>s+acctTotal(a).eur,0);const free=total-reserve;
-  const pk=pocketBalance();const incomes=workIncomes(year);
-  const next=taxFor(expectedIncome(year+1).v||exp.v,year+1);
-  return `${head}
-  <div class="hero">
-    <div class="label">Налоги за ${year}</div>
-    <div class="big num">${fmt(reserve)}</div>
-    <div class="row">
-      <div><span>IRS, летом ${year+1}</span><b class="num">${fmt(est.irs)}</b></div>
-      <div><span>Соцстрах за год</span><b class="num">${fmt(Math.max(0,est.ss-paid))}</b></div>
-      <div><span>С дохода</span><b class="num">${Math.round(est.rate*100)}%</b></div>
-    </div>
-    <div class="upd"><span>При доходе ${fmt(exp.v)} за год${exp.src==='app'?', по данным приложения':exp.src==='prev'?', как в прошлом году':''}${paid?` · соцстраха уже оплачено ${fmt(paid)}`:''}</span><button data-act="taxsetup">Изменить</button></div>
-  </div>
-  ${accountsList().length?`<div class="card"><h2>Можно тратить</h2><div class="hero"><div class="big num ${free<0?'bad':''}">${fmtNeg(free)}</div></div><p class="hint">Все деньги на счетах ${fmt(total)} минус налоги ${fmt(reserve)}.${free<0?' Денег меньше, чем нужно на налоги.':''}</p></div>`:''}
-  ${pk?`<div class="group"><h3><span>Конверт для налогов</span></h3><div class="list"><div class="row"><div class="ic">✉️</div><div class="tx"><div class="t">${esc(pk.name)}</div><div class="s">${pk.bal>=reserve?'Хватает на налоги':'Доложи '+fmt(reserve-pk.bal)}</div></div><div class="a num">${fmt(pk.bal)}</div></div></div></div>`:''}
-  <div class="group"><h3><span>Сроки</span></h3><div class="list">${taxDeadlines(year).map(d=>`<div class="row"><div class="ic">${d.ic}</div><div class="tx"><div class="t">${esc(d.title)}</div><div class="s">${esc(relDay(d.date)==='ожидается'?'сейчас':relDay(d.date))} · ${esc(d.sub)}</div></div></div>`).join('')}</div></div>
-  <div class="group"><h3><span>Доходы от работы</span><span class="num">${incomes.length?fmt(incomes.reduce((s,t)=>s+t.amount,0)):''}</span></h3><div class="list">${incomes.length?incomes.slice(0,30).map(t=>`<button class="row" data-act="opentx" data-id="${t.id}"><div class="ic">💼</div><div class="tx"><div class="t">${esc(prettyTitle(t.title))}</div><div class="s">${shortDate(t.date)} · отложи ${fmt(t.amount*est.rate)}</div></div><div class="a num good">+${fmt(t.amount)}</div></button>`).join(''):`<div class="row"><div class="tx"><div class="s">Здесь появятся деньги от компаний и площадок вроде Upwork. Если доход не попал сюда, открой его и выбери категорию «Фриланс».</div></div></div>`}</div>${incomes.length?`<p class="hint">Откладывать ${Math.round(est.rate*100)}% с каждого дохода. Если в списке не доход от работы, открой его и выбери другую категорию.</p>`:''}</div>
-  ${next.pct<est.pct?`<div class="card"><h2>В ${year+1} году</h2><p class="muted" style="font-size:15px;line-height:1.45">IRS Jovem снизится до ${Math.round(next.pct*100)}%. При том же доходе откладывать нужно будет около ${Math.round(next.rate*100)}% с каждого дохода, ${fmt(next.total)} за год.</p></div>`:''}
-  <div class="group"><div class="list"><button class="row" data-act="taxhow"><div class="ic">ℹ️</div><div class="tx"><div class="t">Как это посчитано</div><div class="s">IRS Jovem ${Math.round(est.pct*100)}%, коэффициент ${Math.round((+S.tax.coef||.75)*100)}%</div></div><span class="chev">›</span></button></div></div>
-  <p class="hint" style="text-align:center;margin-top:16px">Это оценка по правилам ${TAX.year} года, а не расчёт бухгалтера.</p>`;
+  if(!S.tax.firstYear||!exp.v){openTaxSetup();return;}
+  const r=taxFor(exp.v,year);const line=(a,b)=>`<div class="kv"><span>${a}</span><b class="num">${b}</b></div>`;
+  openSheet(`<h2>Налоги</h2><div class="sub">${Math.round(r.rate*100)}% с каждого дохода: соцстрах ${Math.round(r.ss/exp.v*100)}% и IRS ${Math.round(r.irs/exp.v*100)}%. Процент зависит от дохода за год, сейчас взято около ${fmt(exp.v)}.</div>
+    ${line('IRS Jovem',r.pct?Math.round(r.pct*100)+'% освобождено':'не применяется')}
+    ${line('Облагается IRS',Math.round((+S.tax.coef||.75)*100)+'% дохода')}
+    ${line('Соцстрах','21,4% от 70% дохода')}
+    <div class="group"><h3><span>Сроки</span></h3><div class="list">${taxDeadlines(year).map(d=>`<div class="row"><div class="ic">${d.ic}</div><div class="tx"><div class="t">${esc(d.title)}</div><div class="s">${esc(relDay(d.date)==='ожидается'?'сейчас':relDay(d.date))} · ${esc(d.sub)}</div></div></div>`).join('')}</div></div>
+    <div class="actions"><button class="btn secondary block" data-act="taxsetup">Изменить данные</button></div>`);
+}
+function openCushion(){
+  const c=S.plan.cushion;const cs=cushionState();const pk=pocketOptions(c.pocket);
+  openSheet(`<h2>Подушка безопасности</h2><div class="sub">Запас на случай, если доход пропадёт. ${cs.spend?`Сейчас ты тратишь около ${fmt(cs.spend)} в месяц.`:''}</div>
+    <div class="field"><label>На сколько месяцев трат</label></div>
+    <div class="seg" style="margin-top:0">${[3,6,12].map(m=>`<button data-act="cushionmonths" data-v="${m}" class="${!+c.amount&&(+c.months||6)===m?'on':''}">${m} мес.</button>`).join('')}</div>
+    <div class="field"><label>Или своя сумма, €</label><input id="c-amount" type="number" inputmode="decimal" placeholder="${cs.spend?Math.round((+c.months||6)*cs.spend):'Сумма'}" value="${+c.amount||''}"></div>
+    <div class="field"><label>Откладывать с дохода после налогов, %</label><input id="c-pct" type="number" inputmode="numeric" min="0" max="100" value="${c.pct??20}"></div>
+    ${pk.length?`<div class="field"><label>Где лежит подушка</label><select id="c-pocket"><option value="">Не в конверте</option>${pk.join('')}</select></div>`:''}
+    <div class="field" id="c-saved-wrap"><label>Уже накоплено, € (если не в конверте)</label><input id="c-saved" type="number" inputmode="decimal" value="${+c.saved||''}"></div>
+    <div class="actions"><button class="btn block" data-act="cushionsave">Сохранить</button><button class="btn secondary block" data-act="closesheet">Отмена</button></div>`);
+}
+function readCushion(){const c=S.plan.cushion;const g=id=>document.getElementById(id);c.amount=Math.max(0,parseNum(g('c-amount').value));c.pct=Math.min(100,Math.max(0,parseNum(g('c-pct').value)));if(g('c-pocket'))c.pocket=g('c-pocket').value;c.saved=Math.max(0,parseNum(g('c-saved').value));}
+function openGoal(i){
+  const isNew=i===''||i==null;const g=isNew?{name:'',e:'🎯',target:'',date:'',pct:10,pocket:'',saved:''}:S.plan.goals[+i];
+  sheetState={goal:isNew?null:+i};const pk=pocketOptions(g.pocket);
+  openSheet(`<h2>${isNew?'Новая цель':'Цель'}</h2><div class="sub">Если укажешь месяц, приложение само посчитает, сколько откладывать.</div>
+    <div class="field"><label>Название</label><input id="g-name" type="text" placeholder="Например, машина" value="${esc(g.name)}"></div>
+    <div class="field"><label>Эмодзи</label><input id="g-e" type="text" maxlength="4" value="${esc(g.e||'🎯')}" style="width:90px;text-align:center;font-size:24px"></div>
+    <div class="field"><label>Сколько нужно, €</label><input id="g-target" type="number" inputmode="decimal" value="${g.target||''}"></div>
+    <div class="field"><label>К какому месяцу</label><input id="g-date" type="month" value="${g.date||''}"></div>
+    <div class="field"><label>Если без срока: откладывать с дохода после налогов, %</label><input id="g-pct" type="number" inputmode="numeric" min="0" max="100" value="${g.pct??10}"></div>
+    ${pk.length?`<div class="field"><label>Где копишь</label><select id="g-pocket"><option value="">Не в конверте</option>${pk.join('')}</select></div>`:''}
+    <div class="field"><label>Уже накоплено, € (если не в конверте)</label><input id="g-saved" type="number" inputmode="decimal" value="${g.saved||''}"></div>
+    <div class="actions"><button class="btn block" data-act="goalsave">Сохранить</button><button class="btn secondary block" data-act="closesheet">Отмена</button>${isNew?'':`<button class="btn danger block" data-act="goaldel">Удалить цель</button>`}</div>`);
+}
+function saveGoal(){
+  const v=id=>document.getElementById(id);const g={name:v('g-name').value.trim().slice(0,40),e:v('g-e').value.trim()||'🎯',target:Math.max(0,parseNum(v('g-target').value)),date:v('g-date').value||'',pct:Math.min(100,Math.max(0,parseNum(v('g-pct').value))),pocket:v('g-pocket')?v('g-pocket').value:'',saved:Math.max(0,parseNum(v('g-saved').value))};
+  if(!g.name){toast('Нужно название');return false;}if(!g.target){toast('Укажи сумму');return false;}
+  if(sheetState.goal==null)S.plan.goals.push(g);else S.plan.goals[sheetState.goal]=g;save();return true;
 }
 function openTaxSetup(){
   const y=taxYear();const t=S.tax;const exp=expectedIncome(y);
@@ -682,15 +777,15 @@ function readTaxFields(){
 function openTaxHow(){
   const y=taxYear();const e=expectedIncome(y).v;const r=taxFor(e,y);
   const line=(a,b)=>`<div class="kv"><span>${a}</span><b class="num">${b}</b></div>`;
-  openSheet(`<h2>Как это посчитано</h2><div class="sub">Для дохода ${fmt(e)} за ${y} год, по правилам Португалии для работающих на recibos verdes.</div>
+  openSheet(`<h2>Откуда ${Math.round(r.rate*100)}%</h2><div class="sub">Процент зависит от того, сколько примерно заработаешь за год: чем больше доход, тем выше ставка IRS. Сейчас взято ${fmt(e)} за ${y} год.</div>
     ${line('Облагаемая часть IRS',`${Math.round((+S.tax.coef||.75)*100)}% дохода · ${fmt(r.taxable)}`)}
     ${r.short>1?line('Добавлено: расходов меньше 15%',fmt(r.short)):''}
     ${line('IRS Jovem',r.pct?`${Math.round(r.pct*100)}% · освобождено ${fmt(r.exempt)}`:'не применяется')}
     ${line('Средняя ставка IRS',(r.avg*100).toFixed(1)+'%')}
     ${line('IRS за год',fmt(r.irs))}
     ${line('Соцстрах: 21,4% от 70% дохода',fmt(r.ss))}
-    ${line('Всего',`${fmt(r.total)} · ${Math.round(r.rate*100)}% дохода`)}
-    <p class="hint">Освобождённая по IRS Jovem часть всё равно учитывается при выборе ставки, поэтому ставка на остальное выше. Если подтвердишь в e-fatura рабочие расходы (техника, программы, интернет), налог может быть меньше. Вычеты на здоровье и образование не учтены. Раз в год сверяй с симулятором на Portal das Finanças.</p>
+    ${line('Итого с каждого дохода',`${Math.round(r.rate*100)}%`)}
+    <p class="hint">Освобождённая по IRS Jovem часть всё равно учитывается при выборе ставки, поэтому ставка на остальное выше.</p>
     <div class="actions"><button class="btn secondary block" data-act="taxsetup">Изменить данные</button></div>`);
 }
 function openRecurring(){
@@ -1117,6 +1212,14 @@ document.addEventListener('click',e=>{
     case 'syncoff':{if(confirm('Выйти? Балансы перестанут обновляться, уже загруженные операции останутся.')){S.sync={url:'',key:'',last:'',err:''};S.banks={};save();closeSheet();render(true);toast('Банки отключены');}break;}
     case 'openrecur':openRecurring();break;
     case 'taxsetup':openTaxSetup();break;
+    case 'taxes':openTaxes();break;
+    case 'planpick':UI.planIncome=el.dataset.id;render(true);window.scrollTo({top:0,behavior:'smooth'});break;
+    case 'cushionedit':openCushion();break;
+    case 'cushionmonths':readCushion();S.plan.cushion.months=+el.dataset.v;S.plan.cushion.amount=0;openCushion();break;
+    case 'cushionsave':readCushion();save();closeSheet();render(true);toast('Сохранено');break;
+    case 'goaledit':openGoal(el.dataset.id);break;
+    case 'goalsave':if(saveGoal()){closeSheet();render(true);toast('Сохранено');}break;
+    case 'goaldel':{if(confirm('Удалить цель?')){S.plan.goals.splice(sheetState.goal,1);save();closeSheet();render(true);}break;}
     case 'taxhow':openTaxHow();break;
     case 'taxcoef':readTaxFields();S.tax.coef=+el.dataset.v;openTaxSetup();break;
     case 'taxjovem':readTaxFields();S.tax.jovem=!S.tax.jovem;openTaxSetup();break;
@@ -1151,7 +1254,7 @@ document.addEventListener('click',e=>{
     case 'closesheet':closeSheet();break;
   }
 });
-document.addEventListener('input',e=>{if(e.target.id==='q'){UI.search=e.target.value;const pos=e.target.selectionStart;render();const q=document.getElementById('q');q.focus();try{q.setSelectionRange(pos,pos);}catch(x){}}});
+document.addEventListener('input',e=>{if(e.target.id==='plan-amt'){UI.planAmount=e.target.value;const box=document.getElementById('plan-calc');if(box)box.innerHTML=+UI.planAmount>0?splitView(+UI.planAmount):'';return;}if(e.target.id==='q'){UI.search=e.target.value;const pos=e.target.selectionStart;render();const q=document.getElementById('q');q.focus();try{q.setSelectionRange(pos,pos);}catch(x){}}});
 document.addEventListener('keydown',e=>{if(e.key==='Escape')goBack();});
 
 render();
