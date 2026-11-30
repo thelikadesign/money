@@ -307,7 +307,7 @@ function load(){
 }
 function migrate(s){
   s.cats=s.cats||[];for(const c of DEFAULT_CATS)if(!s.cats.some(x=>x.id===c.id)){const i=s.cats.findIndex(x=>x.k===c.k&&(x.id==='other'||x.id==='other_in'));s.cats.splice(i<0?s.cats.length:i,0,{...c});}
-  s.rules=s.rules||{};s.accounts=s.accounts||{};s.rates=s.rates||{};s.deleted=s.deleted||[];s.banks=s.banks||{};s.partNames=s.partNames||{};s.recurHide=s.recurHide||{};s.plan=Object.assign({cushion:{months:6,amount:0,pct:20,pocket:'',saved:0},goals:[]},s.plan||{});s.tax=Object.assign({firstYear:null,coef:0.75,jovem:true,expected:{},installment:0,advance:0,pocket:''},s.tax||{});
+  s.rules=s.rules||{};s.accounts=s.accounts||{};s.rates=s.rates||{};s.deleted=s.deleted||[];s.banks=s.banks||{};s.partNames=s.partNames||{};s.recurHide=s.recurHide||{};s.plan=Object.assign({cushion:{months:6,amount:0,pct:20,pocket:'',saved:0,steps:[5000,10000]},goals:[]},s.plan||{});if(!Array.isArray(s.plan.cushion.steps))s.plan.cushion.steps=[5000,10000];s.tax=Object.assign({firstYear:null,coef:0.75,jovem:true,expected:{},installment:0,advance:0,pocket:'',owed:0,owedSince:''},s.tax||{});
   s.sync=Object.assign({url:'',key:'',last:'',err:''},s.sync||{});
   for(const t of s.tx)if(!t.acct)t.acct=t.src==='manual'?'manual':'revolut';
   s.tx=s.tx.filter(t=>!(t.src==='sync'&&beforeStart(t.acct,t.date)));
@@ -618,6 +618,12 @@ function workIncomes(year){return S.tx.filter(t=>t.kind==='income'&&t.amount>0&&
 function ssPaid(year){const inst=+S.tax.installment;return -S.tx.filter(t=>t.amount<0&&t.date.startsWith(String(year))&&/seguran[cç]a social|seg\.? ?social|igfss/i.test(norm(t.title)+' '+t.mkey)&&!(inst&&Math.abs(-t.amount-inst)<1)).reduce((s,t)=>s+t.amount,0);}
 function expectedIncome(year){const e=+S.tax.expected[year];if(e)return {v:e,src:'set'};const p=+S.tax.expected[year-1];if(p)return {v:p,src:'prev'};
   const got=workIncomes(year).reduce((s,t)=>s+t.amount,0);const m=+today().slice(5,7);return {v:got?got*12/m:0,src:'app'};}
+// Уже начисленный налог к оплате. Пропадает сам, когда со счёта уйдёт платёж в Finanças на эту сумму.
+function owedTax(){
+  const v=+S.tax.owed;if(!v)return 0;
+  const paid=S.tx.some(t=>t.amount<0&&Math.abs(-t.amount-v)<1&&t.date.slice(0,10)>=(S.tax.owedSince||'')&&/autoridade tribut|financas|\bat\b|\bduc\b|tax/i.test(norm(t.title)+' '+t.mkey));
+  return paid?0:v;
+}
 function taxDeadlines(year){
   const out=[];const t=today();const [y,m]=t.split('-').map(Number);const z=n=>String(n).padStart(2,'0');
   const est=taxFor(expectedIncome(year).v,year);
@@ -631,6 +637,7 @@ function taxDeadlines(year){
   // авансовые платежи IRS: до 20 июля, сентября, декабря
   for(const [mm,yy] of [[7,y],[9,y],[12,y],[7,y+1]]){const d=`${yy}-${z(mm)}-20`;if(d>=t){out.push({date:d,title:'Авансовый платёж IRS',sub:+S.tax.advance?fmt(+S.tax.advance):'сумма придёт письмом из Finanças',ic:'💶'});break;}}
   // декларация и оплата IRS за прошлый год
+  if(owedTax())out.push({date:t,title:`IRS за ${y-1} к оплате`,sub:fmt(owedTax())+' · реквизиты: Portal das Finanças → Movimentos financeiros → Emitir 2ª via',ic:'❗️'});
   const decl=`${y}-06-30`,pay=`${y}-08-31`;
   if(t<=decl)out.push({date:decl,title:`Декларация IRS за ${y-1}`,sub:'с 1 апреля по 30 июня',ic:'📄'});
   else if(t<=pay)out.push({date:pay,title:`Оплата IRS за ${y-1}`,sub:'до 31 августа',ic:'💶'});
@@ -652,11 +659,15 @@ function avgSpend(){
   let sum=0,n=0;for(const m of months){const st=monthStats(m);if(st.count){sum+=st.exp;n++;}}
   return n?sum/n:0;
 }
+// Подушка копится ступенями: набрала первую сумму — цель сама поднимается до следующей
 function cushionState(){
   const c=S.plan.cushion;const spend=avgSpend();
-  const target=+c.amount||Math.round((+c.months||6)*spend);
   const bal=partBal(c.pocket);const saved=bal!=null?bal:(+c.saved||0);
-  return {target,saved,gap:Math.max(0,target-saved),spend,months:+c.months||6,pct:+c.pct||0};
+  const steps=(c.steps||[]).map(Number).filter(v=>v>0).sort((a,b)=>a-b);
+  let target,step=0,done=0;
+  if(steps.length){step=steps.findIndex(v=>saved<v);if(step<0)step=steps.length-1;target=steps[step];done=steps.filter(v=>saved>=v).length;}
+  else target=+c.amount||Math.round((+c.months||6)*spend);
+  return {target,saved,gap:Math.max(0,target-saved),spend,months:+c.months||6,pct:+c.pct||0,steps,step,done,amount:+c.amount};
 }
 function monthsUntil(ym){if(!ym)return null;const [y,m]=ym.split('-').map(Number);const [ty,tm]=today().split('-').map(Number);return Math.max(1,(y-ty)*12+(m-tm));}
 function goalState(g){
@@ -704,9 +715,10 @@ function renderPlan(){
   ${pick?`<div class="hero"><div class="label">Доход ${esc(shortDate(pick.date))} · ${esc(prettyTitle(pick.title))}</div><div class="big num">+${fmt(pick.amount)}</div></div>
   <div class="card"><h2>Как разложить</h2>${splitView(pick.amount)}</div>`
   :`<div class="hero"><div class="label">План</div><p class="muted" style="font-size:15px;line-height:1.45;margin-top:6px">Когда придёт доход от работы, здесь появится, сколько отложить на налоги, подушку и цели. Пока можно прикинуть ниже.</p></div>`}
+  ${owedTax()?`<button class="banner" data-act="taxes"><span>IRS за ${year-1}: к оплате ${fmt(owedTax())}</span><span class="arrow">›</span></button>`:''}
   <div class="card"><h2>Если придёт</h2><div class="field" style="margin-top:0"><input id="plan-amt" type="number" inputmode="decimal" placeholder="Сумма, €" value="${UI.planAmount||''}" aria-label="Сумма дохода"></div><div id="plan-calc">${+UI.planAmount>0?splitView(+UI.planAmount):''}</div></div>
   <div class="group"><h3><span>Цели</span><button data-act="goaledit" data-id="" style="color:var(--accent);font-weight:600;text-transform:none;letter-spacing:0">+ Новая</button></h3><div class="list">
-    ${progressRow('cushionedit','','🛟','Подушка безопасности',cs.saved,cs.target,cs.target?`${fmt(cs.saved)} из ${fmt(cs.target)} · ${cs.amount?'':`${cs.months} мес. трат · `}${cs.pct?cs.pct+'% с дохода':'не откладываю'}`:'Настроить')}
+    ${progressRow('cushionedit','','🛟','Подушка безопасности',cs.saved,cs.target,cs.target?`${fmt(cs.saved)} из ${fmt(cs.target)}${cs.steps.length>1?` · ступень ${cs.step+1} из ${cs.steps.length}`:''}${!cs.steps.length&&!cs.amount?` · ${cs.months} мес. трат`:''} · ${cs.gap?(cs.pct?cs.pct+'% с дохода':'не откладываю'):'собрана'}`:'Настроить')}
     ${S.plan.goals.map((g,i)=>{const st=goalState(g);return progressRow('goaledit',i,g.e||'🎯',g.name||'Цель',st.saved,+g.target||0,`${fmt(st.saved)} из ${fmt(+g.target||0)}${st.gap?(st.left?` · ${fmt(st.need)} в месяц до ${g.date.split('-').reverse().join('.')}`:` · ${+g.pct||0}% с дохода`):' · накоплено'}`);}).join('')}
   </div>${!S.plan.goals.length?`<p class="hint">Добавь цель, например машину: сумму и к какому месяцу. Приложение посчитает, сколько откладывать с каждого дохода.</p>`:''}</div>
   <div class="group"><h3><span>Доходы от работы</span><span class="num">${incomes.length?fmt(incomes.reduce((s,t)=>s+t.amount,0)):''}</span></h3><div class="list">${incomes.length?incomes.slice(0,30).map(t=>`<button class="row" data-act="planpick" data-id="${t.id}" aria-pressed="${pick&&pick.id===t.id}"><div class="ic">💼</div><div class="tx"><div class="t">${esc(prettyTitle(t.title))}</div><div class="s">${shortDate(t.date)}${pick&&pick.id===t.id?' · показан выше':''}</div></div><div class="a num good">+${fmt(t.amount)}</div></button>`).join(''):`<div class="row"><div class="tx"><div class="s">Здесь появятся деньги от компаний и площадок вроде Upwork. Если доход не попал сюда, открой его в «Операциях» и выбери категорию «Фриланс».</div></div></div>`}</div></div>
@@ -724,17 +736,17 @@ function openTaxes(){
     <div class="actions"><button class="btn secondary block" data-act="taxsetup">Изменить данные</button></div>`);
 }
 function openCushion(){
-  const c=S.plan.cushion;const cs=cushionState();const pk=pocketOptions(c.pocket);
-  openSheet(`<h2>Подушка безопасности</h2><div class="sub">Запас на случай, если доход пропадёт. ${cs.spend?`Сейчас ты тратишь около ${fmt(cs.spend)} в месяц.`:''}</div>
-    <div class="field"><label>На сколько месяцев трат</label></div>
-    <div class="seg" style="margin-top:0">${[3,6,12].map(m=>`<button data-act="cushionmonths" data-v="${m}" class="${!+c.amount&&(+c.months||6)===m?'on':''}">${m} мес.</button>`).join('')}</div>
-    <div class="field"><label>Или своя сумма, €</label><input id="c-amount" type="number" inputmode="decimal" placeholder="${cs.spend?Math.round((+c.months||6)*cs.spend):'Сумма'}" value="${+c.amount||''}"></div>
+  const c=S.plan.cushion;const cs=cushionState();const pk=pocketOptions(c.pocket);const st=(c.steps||[]).map(Number).filter(v=>v>0);
+  openSheet(`<h2>Подушка безопасности</h2><div class="sub">Запас на случай, если доход пропадёт. Копи ступенями: набрала первую сумму, цель сама поднимется до следующей.${cs.spend?` Сейчас ты тратишь около ${fmt(cs.spend)} в месяц.`:''}</div>
+    <div class="field"><label>Ступень 1, €</label><input id="c-s1" type="number" inputmode="decimal" placeholder="Например, 5000" value="${st[0]||''}"></div>
+    <div class="field"><label>Ступень 2, €</label><input id="c-s2" type="number" inputmode="decimal" placeholder="Например, 10000" value="${st[1]||''}"></div>
+    <div class="field"><label>Ступень 3, € (можно позже)</label><input id="c-s3" type="number" inputmode="decimal" placeholder="${cs.spend?'Например, '+Math.round(cs.spend*6/1000)*1000+' — полгода трат':'Сумма'}" value="${st[2]||''}"></div>
     <div class="field"><label>Откладывать с дохода после налогов, %</label><input id="c-pct" type="number" inputmode="numeric" min="0" max="100" value="${c.pct??20}"></div>
     ${pk.length?`<div class="field"><label>Где лежит подушка</label><select id="c-pocket"><option value="">Не в конверте</option>${pk.join('')}</select></div>`:''}
-    <div class="field" id="c-saved-wrap"><label>Уже накоплено, € (если не в конверте)</label><input id="c-saved" type="number" inputmode="decimal" value="${+c.saved||''}"></div>
+    <div class="field"><label>Уже накоплено, € (если не в конверте)</label><input id="c-saved" type="number" inputmode="decimal" value="${+c.saved||''}"></div>
     <div class="actions"><button class="btn block" data-act="cushionsave">Сохранить</button><button class="btn secondary block" data-act="closesheet">Отмена</button></div>`);
 }
-function readCushion(){const c=S.plan.cushion;const g=id=>document.getElementById(id);c.amount=Math.max(0,parseNum(g('c-amount').value));c.pct=Math.min(100,Math.max(0,parseNum(g('c-pct').value)));if(g('c-pocket'))c.pocket=g('c-pocket').value;c.saved=Math.max(0,parseNum(g('c-saved').value));}
+function readCushion(){const c=S.plan.cushion;const g=id=>document.getElementById(id);c.steps=['c-s1','c-s2','c-s3'].map(id=>Math.max(0,parseNum(g(id).value))).filter(v=>v>0);c.amount=0;c.pct=Math.min(100,Math.max(0,parseNum(g('c-pct').value)));if(g('c-pocket'))c.pocket=g('c-pocket').value;c.saved=Math.max(0,parseNum(g('c-saved').value));}
 function openGoal(i){
   const isNew=i===''||i==null;const g=isNew?{name:'',e:'🎯',target:'',date:'',pct:10,pocket:'',saved:''}:S.plan.goals[+i];
   sheetState={goal:isNew?null:+i};const pk=pocketOptions(g.pocket);
@@ -762,6 +774,7 @@ function openTaxSetup(){
     <div class="field"><label>Чем занимаешься</label></div>
     <div class="seg" style="margin-top:0"><button data-act="taxcoef" data-v="0.75" class="${(+t.coef||.75)===.75?'on':''}">Дизайн и др. профессии</button><button data-act="taxcoef" data-v="0.35" class="${+t.coef===.35?'on':''}">Другие услуги</button></div>
     <div class="toggle"><span>IRS Jovem</span><button class="sw ${t.jovem?'on':''}" data-act="taxjovem" role="switch" aria-checked="${!!t.jovem}"></button></div>
+    <div class="field"><label>IRS за ${y-1} к оплате сейчас, €</label><input id="t-owed" type="number" inputmode="decimal" placeholder="Если уже оплачено, оставь пустым" value="${t.owed||''}"></div>
     <div class="field"><label>Рассрочка по соцстраху в месяц, €</label><input id="t-inst" type="number" inputmode="decimal" placeholder="Если нет, оставь пустым" value="${t.installment||''}"></div>
     <div class="field"><label>Авансовый платёж IRS, один, €</label><input id="t-adv" type="number" inputmode="decimal" placeholder="Из письма Finanças, если есть" value="${t.advance||''}"></div>
     ${pockets.length?`<div class="field"><label>Конверт, куда откладываешь на налоги</label><select id="t-pocket"><option value="">Нет</option>${pockets.map(p=>`<option value="${esc(p.id)}" ${t.pocket===p.id?'selected':''}>${esc(p.name)}</option>`).join('')}</select></div>`:''}
@@ -771,6 +784,7 @@ function readTaxFields(){
   const y=taxYear();const g=id=>document.getElementById(id);
   const f=parseInt(g('t-first').value,10);S.tax.firstYear=f>1990&&f<=y?f:null;
   const e=parseNum(g('t-exp').value);if(e>0)S.tax.expected[y]=Math.round(e);else delete S.tax.expected[y];
+  {const o=Math.max(0,parseNum(g('t-owed').value));if(o!==+S.tax.owed)S.tax.owedSince=today();S.tax.owed=o;}
   S.tax.installment=Math.max(0,parseNum(g('t-inst').value));S.tax.advance=Math.max(0,parseNum(g('t-adv').value));
   if(g('t-pocket'))S.tax.pocket=g('t-pocket').value;
 }
@@ -1215,7 +1229,6 @@ document.addEventListener('click',e=>{
     case 'taxes':openTaxes();break;
     case 'planpick':UI.planIncome=el.dataset.id;render(true);window.scrollTo({top:0,behavior:'smooth'});break;
     case 'cushionedit':openCushion();break;
-    case 'cushionmonths':readCushion();S.plan.cushion.months=+el.dataset.v;S.plan.cushion.amount=0;openCushion();break;
     case 'cushionsave':readCushion();save();closeSheet();render(true);toast('Сохранено');break;
     case 'goaledit':openGoal(el.dataset.id);break;
     case 'goalsave':if(saveGoal()){closeSheet();render(true);toast('Сохранено');}break;
