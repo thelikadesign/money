@@ -17,7 +17,7 @@
   color-scheme:dark;
   --bg:#000000; --surface:rgba(255,255,255,.055); --surface-2:rgba(255,255,255,.10); --surface-3:rgba(255,255,255,.16);
   --ink:#FFFFFF; --ink-2:rgba(255,255,255,.58); --ink-3:rgba(255,255,255,.32);
-  --line:rgba(255,255,255,.09); --line-2:rgba(255,255,255,.16);
+  --line:rgba(255,255,255,.09); --unc:#C7C7CC; --line-2:rgba(255,255,255,.16);
   --accent:#DBFE01; --accent-2:#B9DB00; --accent-ink:#E4FF3D; --accent-tint:rgba(219,254,1,.12); --accent-line:rgba(219,254,1,.28);
   --good:#DBFE01; --bad:#FF6B6B; --warn:#FFB34D;
   --shadow:0 12px 40px rgba(0,0,0,.45);
@@ -231,7 +231,7 @@ function beforeStart(acct,date){const s=ACCT_START[acct];if(!s)return false;cons
 const PALETTE=["p1","p2","p3","p4","p5","p6","p7","p8","p9","p10","p11","p12","p13","p14","p15","p16"];
 const DEFAULT_CATS=[
   {id:'groceries',name:'Продукты',e:'🛒',c:'p3',k:'expense'},
-  {id:'food',name:'Кафе и рестораны',e:'🍽️',c:'p2',k:'expense'},
+  {id:'food',name:'Еда вне дома',e:'🍽️',c:'p2',k:'expense'},
   {id:'transport',name:'Транспорт',e:'🚗',c:'p1',k:'expense'},
   {id:'sport',name:'Спорт',e:'🎾',c:'p6',k:'expense'},
   {id:'home',name:'Жильё и счета',e:'🏠',c:'p7',k:'expense'},
@@ -249,7 +249,6 @@ const DEFAULT_CATS=[
   {id:'transfers',name:'Переводы людям',e:'↗️',c:'p14',k:'expense'},
   {id:'other',name:'Другое',e:'📦',c:'p14',k:'expense'},
   {id:'salary',name:'Зарплата',e:'💼',c:'p6',k:'income'},
-  {id:'freelance',name:'Фриланс',e:'💻',c:'p1',k:'income'},
   {id:'refund',name:'Возвраты',e:'↩️',c:'p3',k:'income'},
   {id:'transfer_in',name:'Переводы от людей',e:'↙️',c:'p14',k:'income'},
   {id:'other_in',name:'Другой доход',e:'✨',c:'p14',k:'income'},
@@ -307,7 +306,11 @@ function load(){
 }
 function migrate(s){
   s.cats=s.cats||[];for(const c of DEFAULT_CATS)if(!s.cats.some(x=>x.id===c.id)){const i=s.cats.findIndex(x=>x.k===c.k&&(x.id==='other'||x.id==='other_in'));s.cats.splice(i<0?s.cats.length:i,0,{...c});}
-  s.rules=s.rules||{};s.accounts=s.accounts||{};s.rates=s.rates||{};s.deleted=s.deleted||[];s.banks=s.banks||{};s.partNames=s.partNames||{};s.recurHide=s.recurHide||{};s.plan=Object.assign({cushion:{months:6,amount:0,pct:20,pocket:'',saved:0,steps:[5000,10000]},goals:[]},s.plan||{});if(!Array.isArray(s.plan.cushion.steps))s.plan.cushion.steps=[5000,10000];s.tax=Object.assign({firstYear:null,coef:0.75,jovem:true,expected:{},installment:0,advance:0,pocket:'',owed:0,owedSince:''},s.tax||{});
+  for(const c of s.cats)if(c.id==='food'&&c.name==='Кафе и рестораны')c.name='Еда вне дома';
+  // работа на себя: весь доход от работы — «Зарплата», отдельный «Фриланс» не нужен
+  s.cats=s.cats.filter(c=>c.id!=='freelance');for(const t of s.tx||[])if(t.cat==='freelance')t.cat='salary';
+  for(const k in (s.rules||{}))if(s.rules[k]==='freelance')s.rules[k]='salary';
+  s.rules=s.rules||{};s.accounts=s.accounts||{};s.rates=s.rates||{};s.deleted=s.deleted||[];s.banks=s.banks||{};s.partNames=s.partNames||{};s.recurHide=s.recurHide||{};s.plan=Object.assign({cushion:{amount:5000,pct:20,pocket:'',saved:0},goals:[]},s.plan||{});{const c=s.plan.cushion;if(Array.isArray(c.steps)){if(!+c.amount)c.amount=+c.steps[0]||5000;delete c.steps;}if(!+c.amount)c.amount=5000;}s.tax=Object.assign({firstYear:null,coef:0.75,jovem:true,expected:{},installment:0,advance:0,pocket:'',owed:0,owedSince:''},s.tax||{});
   s.sync=Object.assign({url:'',key:'',last:'',err:''},s.sync||{});
   for(const t of s.tx)if(!t.acct)t.acct=t.src==='manual'?'manual':'revolut';
   s.tx=s.tx.filter(t=>!(t.src==='sync'&&beforeStart(t.acct,t.date)));
@@ -419,7 +422,7 @@ function resolveCat(t){
   if(t.kind==='transfer'||S.rules[t.mkey]==='__own')return null;
   if(S.rules[t.mkey]!==undefined)return S.rules[t.mkey];
   const who=personCat(t);if(who)return who;
-  if(t.kind==='income'&&isCompany(t))return 'freelance';
+  if(t.kind==='income'&&isCompany(t))return 'salary';
   if(t.mkey!=='atm'&&t.mkey!=='internal'&&!t.mkey.startsWith('to:')&&!t.mkey.startsWith('from:')){
     for(const [c,re] of BUILTIN_RULES){if(re.test(t.mkey)){
       if(t.kind==='income'&&cat(c)&&cat(c).k==='expense')continue;return c;}}
@@ -450,7 +453,7 @@ function applyPeople(){
       if(!f.person&&t.cat&&!['transfers','other'].includes(t.cat))continue;
       t.kind='expense';t.cat=f.cat;t.sub=t.sub?t.sub+' · '+f.note:f.note;t.fix=true;t.locked=true;break;
     }
-    if(t.kind==='income'&&S.rules[t.mkey]===undefined&&(!t.cat||['transfer_in','other_in'].includes(t.cat))&&isCompany(t)){t.cat='freelance';continue;}
+    if(t.kind==='income'&&S.rules[t.mkey]===undefined&&(!t.cat||['transfer_in','other_in'].includes(t.cat))&&isCompany(t)){t.cat='salary';continue;}
     if(t.fix||S.rules[t.mkey]!==undefined||!personRule(t))continue;
     const c=resolveCat(t);if(c!==t.cat)t.cat=c;
   }
@@ -511,8 +514,10 @@ function renderOverview(){
   if(!S.tx.length&&!accts.length)return `<div class="top"><h1>Мои деньги</h1></div>${emptyState()}`;
   const st=monthStats(UI.month);const unc=uncategorized().length;
   const top=st.cats.slice(0,6);const rest=st.cats.slice(6);
-  const slices=top.map(([id,v])=>({id,v,c:id==='none'?null:cat(id)}));
-  if(rest.length)slices.push({id:'__rest',v:rest.reduce((s,[,v])=>s+v,0),c:null,rest:true});
+  // у каждого куска диаграммы свой цвет: шесть разных оттенков, «без категории» светло-серый, «остальное» тёмно-серый
+  const SLOT=['p1','p2','p3','p4','p5','p7'];let si=0;
+  const slices=top.map(([id,v])=>({id,v,c:id==='none'?null:cat(id),col:id==='none'?'var(--unc)':`var(--${SLOT[si++]})`}));
+  if(rest.length)slices.push({id:'__rest',v:rest.reduce((s,[,v])=>s+v,0),c:null,rest:true,col:'var(--ink-3)'});
   const sel=UI.acct?S.accounts[UI.acct]:null;
   const stats=`<div class="row">
       <div><span>Доходы</span><b class="num ${st.inc?'good':''}">${st.inc?'+'+fmt(st.inc):fmt(0)}</b></div>
@@ -531,7 +536,7 @@ function renderOverview(){
   ${syncOn()?'':`<button class="banner" data-act="opensync"><span>Подключить банки</span><span class="arrow">›</span></button>`}`}
   ${unc?`<button class="banner" data-act="triage"><span>Без категории: ${unc} ${plural(unc,'операция','операции','операций')}. Разобрать</span><span class="arrow">›</span></button>`:''}
   ${st.exp?`<div class="card"><h2>По категориям</h2><div class="donut-wrap">${donut(slices,st.exp)}<div class="legend">${slices.map(s=>{
-      const name=s.rest?'Остальное':s.c?s.c.name:'Без категории';const col=s.rest||!s.c?'var(--ink-3)':`var(--${s.c.c})`;
+      const name=s.rest?'Остальное':s.c?s.c.name:'Без категории';const col=s.col;
       return `<button data-act="filtercat" data-cat="${s.rest?'':s.id}"><span class="sw" style="background:${col};color:${col}"></span><span class="nm">${esc(name)}</span><span class="am num">${fmt(s.v)}</span><span class="pc num">${Math.round(s.v/st.exp*100)}%</span></button>`;}).join('')}</div></div></div>`
     :`<div class="card"><h2>По категориям</h2><p class="muted" style="font-size:15px">${S.tx.length&&S.tx[0].date.slice(0,7)<UI.month?`За этот месяц данных ещё нет. Последняя операция: ${shortDate(S.tx[0].date)}.`:'В этом месяце расходов пока нет.'}</p></div>`}
   <div class="card"><h2>Расходы по месяцам</h2>${bars()}</div>
@@ -659,15 +664,9 @@ function avgSpend(){
   let sum=0,n=0;for(const m of months){const st=monthStats(m);if(st.count){sum+=st.exp;n++;}}
   return n?sum/n:0;
 }
-// Подушка копится ступенями: набрала первую сумму — цель сама поднимается до следующей
 function cushionState(){
-  const c=S.plan.cushion;const spend=avgSpend();
-  const bal=partBal(c.pocket);const saved=bal!=null?bal:(+c.saved||0);
-  const steps=(c.steps||[]).map(Number).filter(v=>v>0).sort((a,b)=>a-b);
-  let target,step=0,done=0;
-  if(steps.length){step=steps.findIndex(v=>saved<v);if(step<0)step=steps.length-1;target=steps[step];done=steps.filter(v=>saved>=v).length;}
-  else target=+c.amount||Math.round((+c.months||6)*spend);
-  return {target,saved,gap:Math.max(0,target-saved),spend,months:+c.months||6,pct:+c.pct||0,steps,step,done,amount:+c.amount};
+  const c=S.plan.cushion;const bal=partBal(c.pocket);const saved=bal!=null?bal:(+c.saved||0);const target=+c.amount||0;
+  return {target,saved,gap:Math.max(0,target-saved),pct:+c.pct||0,spend:avgSpend()};
 }
 function monthsUntil(ym){if(!ym)return null;const [y,m]=ym.split('-').map(Number);const [ty,tm]=today().split('-').map(Number);return Math.max(1,(y-ty)*12+(m-tm));}
 function goalState(g){
@@ -718,10 +717,10 @@ function renderPlan(){
   ${owedTax()?`<button class="banner" data-act="taxes"><span>IRS за ${year-1}: к оплате ${fmt(owedTax())}</span><span class="arrow">›</span></button>`:''}
   <div class="card"><h2>Если придёт</h2><div class="field" style="margin-top:0"><input id="plan-amt" type="number" inputmode="decimal" placeholder="Сумма, €" value="${UI.planAmount||''}" aria-label="Сумма дохода"></div><div id="plan-calc">${+UI.planAmount>0?splitView(+UI.planAmount):''}</div></div>
   <div class="group"><h3><span>Цели</span><button data-act="goaledit" data-id="" style="color:var(--accent);font-weight:600;text-transform:none;letter-spacing:0">+ Новая</button></h3><div class="list">
-    ${progressRow('cushionedit','','🛟','Подушка безопасности',cs.saved,cs.target,cs.target?`${fmt(cs.saved)} из ${fmt(cs.target)}${cs.steps.length>1?` · ступень ${cs.step+1} из ${cs.steps.length}`:''}${!cs.steps.length&&!cs.amount?` · ${cs.months} мес. трат`:''} · ${cs.gap?(cs.pct?cs.pct+'% с дохода':'не откладываю'):'собрана'}`:'Настроить')}
+    ${progressRow('cushionedit','','🛟','Подушка безопасности',cs.saved,cs.target,`${fmt(cs.saved)} из ${fmt(cs.target)} · ${cs.gap?(cs.pct?cs.pct+'% с дохода':'не откладываю'):'собрана, можно увеличить'}`)}
     ${S.plan.goals.map((g,i)=>{const st=goalState(g);return progressRow('goaledit',i,g.e||'🎯',g.name||'Цель',st.saved,+g.target||0,`${fmt(st.saved)} из ${fmt(+g.target||0)}${st.gap?(st.left?` · ${fmt(st.need)} в месяц до ${g.date.split('-').reverse().join('.')}`:` · ${+g.pct||0}% с дохода`):' · накоплено'}`);}).join('')}
   </div>${!S.plan.goals.length?`<p class="hint">Добавь цель, например машину: сумму и к какому месяцу. Приложение посчитает, сколько откладывать с каждого дохода.</p>`:''}</div>
-  <div class="group"><h3><span>Доходы от работы</span><span class="num">${incomes.length?fmt(incomes.reduce((s,t)=>s+t.amount,0)):''}</span></h3><div class="list">${incomes.length?incomes.slice(0,30).map(t=>`<button class="row" data-act="planpick" data-id="${t.id}" aria-pressed="${pick&&pick.id===t.id}"><div class="ic">💼</div><div class="tx"><div class="t">${esc(prettyTitle(t.title))}</div><div class="s">${shortDate(t.date)}${pick&&pick.id===t.id?' · показан выше':''}</div></div><div class="a num good">+${fmt(t.amount)}</div></button>`).join(''):`<div class="row"><div class="tx"><div class="s">Здесь появятся деньги от компаний и площадок вроде Upwork. Если доход не попал сюда, открой его в «Операциях» и выбери категорию «Фриланс».</div></div></div>`}</div></div>
+  <div class="group"><h3><span>Доходы от работы</span><span class="num">${incomes.length?fmt(incomes.reduce((s,t)=>s+t.amount,0)):''}</span></h3><div class="list">${incomes.length?incomes.slice(0,30).map(t=>`<button class="row" data-act="planpick" data-id="${t.id}" aria-pressed="${pick&&pick.id===t.id}"><div class="ic">💼</div><div class="tx"><div class="t">${esc(prettyTitle(t.title))}</div><div class="s">${shortDate(t.date)}${pick&&pick.id===t.id?' · показан выше':''}</div></div><div class="a num good">+${fmt(t.amount)}</div></button>`).join(''):`<div class="row"><div class="tx"><div class="s">Здесь появятся деньги от компаний и площадок вроде Upwork. Если доход не попал сюда, открой его в «Операциях» и выбери категорию «Зарплата».</div></div></div>`}</div></div>
   <div class="group"><div class="list"><button class="row" data-act="taxes"><div class="ic">🧾</div><div class="tx"><div class="t">Налоги и сроки</div><div class="s">${S.tax.firstYear&&expectedIncome(year).v?Math.round(taxFor(expectedIncome(year).v,year).rate*100)+'% с дохода · ближайшие платежи':'Настроить'}</div></div><span class="chev">›</span></button></div></div>`;
 }
 function openTaxes(){
@@ -736,17 +735,15 @@ function openTaxes(){
     <div class="actions"><button class="btn secondary block" data-act="taxsetup">Изменить данные</button></div>`);
 }
 function openCushion(){
-  const c=S.plan.cushion;const cs=cushionState();const pk=pocketOptions(c.pocket);const st=(c.steps||[]).map(Number).filter(v=>v>0);
-  openSheet(`<h2>Подушка безопасности</h2><div class="sub">Запас на случай, если доход пропадёт. Копи ступенями: набрала первую сумму, цель сама поднимется до следующей.${cs.spend?` Сейчас ты тратишь около ${fmt(cs.spend)} в месяц.`:''}</div>
-    <div class="field"><label>Ступень 1, €</label><input id="c-s1" type="number" inputmode="decimal" placeholder="Например, 5000" value="${st[0]||''}"></div>
-    <div class="field"><label>Ступень 2, €</label><input id="c-s2" type="number" inputmode="decimal" placeholder="Например, 10000" value="${st[1]||''}"></div>
-    <div class="field"><label>Ступень 3, € (можно позже)</label><input id="c-s3" type="number" inputmode="decimal" placeholder="${cs.spend?'Например, '+Math.round(cs.spend*6/1000)*1000+' — полгода трат':'Сумма'}" value="${st[2]||''}"></div>
+  const c=S.plan.cushion;const cs=cushionState();const pk=pocketOptions(c.pocket);
+  openSheet(`<h2>Подушка безопасности</h2><div class="sub">Деньги, которые не трогаешь. Когда наберётся, просто увеличь сумму.${cs.spend?` Сейчас ты тратишь около ${fmt(cs.spend)} в месяц.`:''}</div>
+    <div class="field"><label>Сколько накопить, €</label><input id="c-amount" type="number" inputmode="decimal" value="${+c.amount||''}"></div>
     <div class="field"><label>Откладывать с дохода после налогов, %</label><input id="c-pct" type="number" inputmode="numeric" min="0" max="100" value="${c.pct??20}"></div>
     ${pk.length?`<div class="field"><label>Где лежит подушка</label><select id="c-pocket"><option value="">Не в конверте</option>${pk.join('')}</select></div>`:''}
     <div class="field"><label>Уже накоплено, € (если не в конверте)</label><input id="c-saved" type="number" inputmode="decimal" value="${+c.saved||''}"></div>
     <div class="actions"><button class="btn block" data-act="cushionsave">Сохранить</button><button class="btn secondary block" data-act="closesheet">Отмена</button></div>`);
 }
-function readCushion(){const c=S.plan.cushion;const g=id=>document.getElementById(id);c.steps=['c-s1','c-s2','c-s3'].map(id=>Math.max(0,parseNum(g(id).value))).filter(v=>v>0);c.amount=0;c.pct=Math.min(100,Math.max(0,parseNum(g('c-pct').value)));if(g('c-pocket'))c.pocket=g('c-pocket').value;c.saved=Math.max(0,parseNum(g('c-saved').value));}
+function readCushion(){const c=S.plan.cushion;const g=id=>document.getElementById(id);c.amount=Math.max(0,parseNum(g('c-amount').value));c.pct=Math.min(100,Math.max(0,parseNum(g('c-pct').value)));if(g('c-pocket'))c.pocket=g('c-pocket').value;c.saved=Math.max(0,parseNum(g('c-saved').value));}
 function openGoal(i){
   const isNew=i===''||i==null;const g=isNew?{name:'',e:'🎯',target:'',date:'',pct:10,pocket:'',saved:''}:S.plan.goals[+i];
   sheetState={goal:isNew?null:+i};const pk=pocketOptions(g.pocket);
@@ -846,7 +843,7 @@ function donut(slices,total){
   const one=slices.length===1;
   slices.forEach(s=>{
     const frac=s.v/total;let a1=a0+frac*2*Math.PI;
-    const col=s.rest||!s.c?'var(--ink-3)':`var(--${s.c.c})`;
+    const col=s.col||'var(--ink-3)';
     if(one){paths+=`<circle cx="${cx}" cy="${cy}" r="${R}" fill="none" stroke="${col}" stroke-width="${SW}"/>`;return;}
     const g=gap/R;const s0=a0+g/2,s1=a1-g/2;
     if(s1>s0){const x0=cx+R*Math.cos(s0),y0=cy+R*Math.sin(s0),x1=cx+R*Math.cos(s1),y1=cy+R*Math.sin(s1);const large=(s1-s0)>Math.PI?1:0;
@@ -905,28 +902,48 @@ function txRow(t){
 }
 
 function renderMore(){
-  const unc=uncategorized().length;const rules=Object.entries(S.rules);
-  const exp=S.cats.filter(c=>c.k==='expense'),inc=S.cats.filter(c=>c.k==='income');
-  const cRow=c=>`<button class="row" data-act="editcat" data-id="${c.id}">${catIcon(c)}<div class="tx"><div class="t">${esc(c.name)}</div><div class="s">${S.tx.filter(t=>t.cat===c.id).length} операций</div></div><span class="chev">›</span></button>`;
+  const unc=uncategorized().length;const nRules=Object.keys(S.rules).length;
+  const row=(act,ic,t,sub,extra='')=>`<button class="row" data-act="${act}"${extra}><div class="ic">${ic}</div><div class="tx"><div class="t">${t}</div><div class="s">${sub}</div></div><span class="chev">›</span></button>`;
   return `
   <div class="top"><h1>Ещё</h1></div>
-  <div class="group"><h3><span>Данные</span></h3><div class="list">
-    <button class="row" data-act="opensync"><div class="ic" style="background:var(--accent-tint)">🔄</div><div class="tx"><div class="t">Банки</div><div class="s">${syncOn()?(S.sync.err?esc(S.sync.err):S.sync.last?'Обновлено '+ago(S.sync.last):'Подключено'):'Балансы и операции приходят сами'}</div></div><span class="chev">›</span></button>
-    <button class="row" data-act="openrecur"><div class="ic">🔁</div><div class="tx"><div class="t">Регулярные платежи</div><div class="s">${(()=>{const n=recurring().length;return n?n+' '+plural(n,'платёж','платежа','платежей')+', когда и сколько спишется':'Подписки и аренда, когда спишутся'})()}</div></div><span class="chev">›</span></button>
-    <button class="row" data-act="import"><div class="ic" style="background:var(--accent-tint)">📥</div><div class="tx"><div class="t">Загрузить выписку Revolut</div><div class="s">CSV за любой период, дубли не добавятся</div></div><span class="chev">›</span></button>
-    <button class="row" data-act="addtx"><div class="ic">✏️</div><div class="tx"><div class="t">Добавить операцию вручную</div><div class="s">Например, наличные</div></div><span class="chev">›</span></button>
-    <button class="row" data-act="triage"><div class="ic">❔</div><div class="tx"><div class="t">Без категории</div><div class="s">${unc?unc+' '+plural(unc,'операция ждёт','операции ждут','операций ждут')+' категории':'Всё разобрано'}</div></div><span class="chev">›</span></button>
+  <div class="group"><div class="list">
+    ${row('opensync','🔄','Банки',syncOn()?(S.sync.err?esc(S.sync.err):S.sync.last?'Обновлено '+ago(S.sync.last):'Подключено'):'Балансы и операции приходят сами')}
+    ${row('openrecur','🔁','Регулярные платежи',(()=>{const n=recurring().length;return n?n+' '+plural(n,'платёж','платежа','платежей'):'Подписки и аренда'})())}
+    ${unc?row('triage','❔','Без категории',unc+' '+plural(unc,'операция ждёт','операции ждут','операций ждут')):''}
   </div></div>
-  <div class="group"><h3><span>Категории расходов</span><button data-act="newcat" data-k="expense" style="color:var(--accent);font-weight:600;text-transform:none;letter-spacing:0">+ Новая</button></h3><div class="list">${exp.map(cRow).join('')}</div></div>
-  <div class="group"><h3><span>Категории доходов</span><button data-act="newcat" data-k="income" style="color:var(--accent);font-weight:600;text-transform:none;letter-spacing:0">+ Новая</button></h3><div class="list">${inc.map(cRow).join('')}</div></div>
-  <div class="group"><h3><span>Мои правила</span><span>${rules.length}</span></h3><div class="list">${rules.length?rules.map(([k,v])=>{const own=v==='__own';const c=v&&!own?cat(v):null;return `<div class="row">${own?`<div class="ic">⇄</div>`:catIcon(c)}<div class="tx"><div class="t">${esc(ruleLabel(k))}</div><div class="s">→ ${own?'между своими счетами, в расходах не считается':c?esc(c.name):'без категории'}</div></div><button data-act="delrule" data-k="${esc(k)}" style="color:var(--bad);font-size:14px;font-weight:500">Удалить</button></div>`;}).join(''):`<div class="row"><div class="tx"><div class="s">Правила появляются сами, когда ты меняешь категорию у продавца. Дальше он всегда попадает туда же.</div></div></div>`}</div></div>
-  <div class="group"><h3><span>Резервная копия</span></h3><div class="list">
-    <button class="row" data-act="backup"><div class="ic">💾</div><div class="tx"><div class="t">Скопировать все данные</div><div class="s">${S.tx.length} операций, категории и правила</div></div><span class="chev">›</span></button>
-    <button class="row" data-act="restore"><div class="ic">📋</div><div class="tx"><div class="t">Восстановить из копии</div><div class="s">Вставить сохранённые данные</div></div><span class="chev">›</span></button>
-    <button class="row" data-act="wipe"><div class="ic" style="background:color-mix(in srgb,var(--bad) 18%,transparent)">🗑️</div><div class="tx"><div class="t" style="color:var(--bad)">Удалить все данные</div><div class="s">Категории и правила тоже сбросятся</div></div></button>
+  <div class="group"><div class="list">
+    ${row('import','📥','Загрузить выписку','CSV из Revolut')}
+    ${row('addtx','✏️','Добавить вручную','Например, наличные')}
   </div></div>
-  <p class="hint" style="text-align:center;margin-top:24px">Данные хранятся только на этом устройстве. По пути из банка они нигде не сохраняются.</p>
+  <div class="group"><div class="list">
+    ${row('opencats','🏷️','Категории',S.cats.length+' '+plural(S.cats.length,'категория','категории','категорий'))}
+    ${row('openrules','📌','Мои правила',nRules?nRules+' '+plural(nRules,'правило','правила','правил'):'Появятся, когда выберешь категорию')}
+    ${row('openbackup','💾','Резервная копия','Сохранить или восстановить данные')}
+  </div></div>
+  <p class="hint" style="text-align:center;margin-top:24px">Данные хранятся только на этом устройстве.</p>
   `;
+}
+function openCats(){
+  sheetState={view:'cats'};
+  const cRow=c=>`<button class="row" data-act="editcat" data-id="${c.id}">${catIcon(c)}<div class="tx"><div class="t">${esc(c.name)}</div><div class="s">${S.tx.filter(t=>t.cat===c.id).length} операций</div></div><span class="chev">›</span></button>`;
+  const head=(t,k)=>`<h3><span>${t}</span><button data-act="newcat" data-k="${k}" style="color:var(--accent);font-weight:600;text-transform:none;letter-spacing:0">+ Новая</button></h3>`;
+  openSheet(`<h2>Категории</h2>
+    <div class="group">${head('Расходы','expense')}<div class="list">${S.cats.filter(c=>c.k==='expense').map(cRow).join('')}</div></div>
+    <div class="group">${head('Доходы','income')}<div class="list">${S.cats.filter(c=>c.k==='income').map(cRow).join('')}</div></div>`);
+}
+function openRules(){
+  sheetState={view:'rules'};const rules=Object.entries(S.rules);
+  openSheet(`<h2>Мои правила</h2><div class="sub">Когда выбираешь категорию у операции, приложение запоминает это место или человека.</div>
+    <div class="list">${rules.length?rules.map(([k,v])=>{const own=v==='__own';const c=v&&!own?cat(v):null;return `<div class="row">${own?`<div class="ic">⇄</div>`:catIcon(c)}<div class="tx"><div class="t">${esc(ruleLabel(k))}</div><div class="s">→ ${own?'между своими счетами':c?esc(c.name):'без категории'}</div></div><button data-act="delrule" data-k="${esc(k)}" style="color:var(--bad);font-size:14px;font-weight:500;min-height:44px">Удалить</button></div>`;}).join(''):`<div class="row"><div class="tx"><div class="s">Пока правил нет.</div></div></div>`}</div>`);
+}
+function openBackupMenu(){
+  sheetState={view:'backup'};
+  openSheet(`<h2>Резервная копия</h2><div class="sub">${S.tx.length} операций, категории и правила.</div>
+    <div class="list">
+      <button class="row" data-act="backup"><div class="ic">💾</div><div class="tx"><div class="t">Скопировать все данные</div><div class="s">Сохрани текст в Заметки</div></div><span class="chev">›</span></button>
+      <button class="row" data-act="restore"><div class="ic">📋</div><div class="tx"><div class="t">Восстановить из копии</div><div class="s">Вставить сохранённый текст</div></div><span class="chev">›</span></button>
+      <button class="row" data-act="wipe"><div class="ic" style="background:color-mix(in srgb,var(--bad) 18%,transparent)">🗑️</div><div class="tx"><div class="t" style="color:var(--bad)">Удалить все данные</div><div class="s">Категории и правила тоже сбросятся</div></div></button>
+    </div>`);
 }
 function ruleLabel(k){if(k==='atm')return 'Банкомат';if(k==='payment')return 'Перевод «Payment»';if(k.startsWith('to:'))return 'Перевод → '+titleCase(k.slice(3));if(k.startsWith('from:'))return 'Перевод от '+titleCase(k.slice(5));return titleCase(k);}
 
@@ -1225,6 +1242,9 @@ document.addEventListener('click',e=>{
     case 'syncsave':saveSync();break;
     case 'syncoff':{if(confirm('Выйти? Балансы перестанут обновляться, уже загруженные операции останутся.')){S.sync={url:'',key:'',last:'',err:''};S.banks={};save();closeSheet();render(true);toast('Банки отключены');}break;}
     case 'openrecur':openRecurring();break;
+    case 'opencats':openCats();break;
+    case 'openrules':openRules();break;
+    case 'openbackup':openBackupMenu();break;
     case 'taxsetup':openTaxSetup();break;
     case 'taxes':openTaxes();break;
     case 'planpick':UI.planIncome=el.dataset.id;render(true);window.scrollTo({top:0,behavior:'smooth'});break;
@@ -1256,9 +1276,9 @@ document.addEventListener('click',e=>{
     case 'editcat':openCat(el.dataset.id);break;
     case 'catcolor':sheetState.cat.name=document.getElementById('c-name').value;sheetState.cat.e=document.getElementById('c-emoji').value;sheetState.cat.c=el.dataset.c;renderCatSheet();break;
     case 'catsave':{const c=sheetState.cat;c.name=document.getElementById('c-name').value.trim();c.e=document.getElementById('c-emoji').value.trim()||'🏷️';if(!c.name){toast('Нужно название');break;}
-      if(sheetState.isNew){c.id='c_'+uid();S.cats.push(c);}else{Object.assign(cat(c.id),c);}save();closeSheet();render();break;}
-    case 'catdel':{const c=sheetState.cat;if(!confirm(`Удалить категорию «${c.name}»?`))break;const fb=c.k==='income'?'other_in':'other';for(const t of S.tx)if(t.cat===c.id)t.cat=fb;for(const k in S.rules)if(S.rules[k]===c.id)S.rules[k]=fb;S.cats=S.cats.filter(x=>x.id!==c.id);save();closeSheet();render();break;}
-    case 'delrule':delete S.rules[el.dataset.k];reapplyRule(el.dataset.k);save();render();break;
+      if(sheetState.isNew){c.id='c_'+uid();S.cats.push(c);}else{Object.assign(cat(c.id),c);}save();render(true);openCats();break;}
+    case 'catdel':{const c=sheetState.cat;if(!confirm(`Удалить категорию «${c.name}»?`))break;const fb=c.k==='income'?'other_in':'other';for(const t of S.tx)if(t.cat===c.id)t.cat=fb;for(const k in S.rules)if(S.rules[k]===c.id)S.rules[k]=fb;S.cats=S.cats.filter(x=>x.id!==c.id);save();render(true);openCats();break;}
+    case 'delrule':delete S.rules[el.dataset.k];reapplyRule(el.dataset.k);save();render(true);openRules();break;
     case 'backup':openBackup();break;
     case 'copybk':{const ta=document.getElementById('bk');ta.select();let ok=false;try{ok=document.execCommand('copy');}catch(e){}if(navigator.clipboard)navigator.clipboard.writeText(ta.value).then(()=>toast('Скопировано'),()=>{if(ok)toast('Скопировано');});else if(ok)toast('Скопировано');break;}
     case 'restore':openRestore();break;
