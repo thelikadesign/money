@@ -158,6 +158,15 @@ main>*:nth-child(2){animation-delay:.04s}main>*:nth-child(3){animation-delay:.08
 .sheet{background:#0E0E10;border:1px solid var(--line-2);border-bottom:0;width:100%;max-width:600px;max-height:88vh;border-radius:28px 28px 0 0;padding:8px 18px calc(28px + env(safe-area-inset-bottom));overflow-y:auto;animation:up .28s cubic-bezier(.2,.8,.2,1);position:relative}
 .sheet::before{content:"";position:absolute;top:-200px;left:50%;transform:translateX(-50%);width:80%;height:300px;pointer-events:none;background:radial-gradient(closest-side,rgba(219,254,1,.18),rgba(219,254,1,0) 70%)}
 .sheet .handle{width:36px;height:5px;border-radius:3px;background:var(--ink-3);margin:6px auto 16px}
+.sheet .x{position:absolute;top:12px;right:12px;width:44px;height:44px;display:grid;place-items:center;z-index:2}
+.sheet .x span{width:30px;height:30px;border-radius:15px;background:var(--surface-2);color:var(--ink-2);display:grid;place-items:center;font-size:15px;line-height:1}
+.sheet h2{padding-right:44px}
+.sheet.dragging{transition:none;animation:none}
+.sheet.settle{transition:transform .22s cubic-bezier(.2,.8,.2,1)}
+.overlay.closing{opacity:0;transition:opacity .2s}
+.back{display:inline-flex;align-items:center;gap:2px;color:var(--accent);font-size:16px;font-weight:600;min-height:44px;padding:0 8px 0 0;margin:-6px 0 -4px}
+.back b{font-size:24px;font-weight:400;line-height:1;margin-top:-2px}
+.top .back{flex-basis:100%;justify-content:flex-start}
 .sheet h2{font-size:24px;font-weight:700;letter-spacing:-.03em;margin-bottom:4px}
 .sheet .sub{color:var(--ink-2);font-size:14px;margin-bottom:14px}
 .sheet .amt{font-size:38px;font-weight:700;letter-spacing:-.04em;margin:4px 0 2px}
@@ -584,7 +593,7 @@ function openRecurring(){
 }
 function balanceHero(accts,sel){
   const list=sel?[sel]:accts;let total=0;for(const a of list)total+=acctTotal(a).eur;
-  return `<div class="hero"><div class="label">${sel?esc(bankOf(sel.id).name):'Всего на счетах'}</div><div class="big num">${fmtNeg(total)}</div><div class="upd">${syncLine(sel,accts)}</div></div>`;
+  return `<div class="hero">${sel?backBtn('Все счета')||`<button class="back" data-act="selacct" data-id="${esc(sel.id)}"><b>‹</b>Все счета</button>`:''}<div class="label">${sel?esc(bankOf(sel.id).name):'Всего на счетах'}</div><div class="big num">${fmtNeg(total)}</div><div class="upd">${syncLine(sel,accts)}</div></div>`;
 }
 function syncLine(sel,accts){
   const on=syncOn();const bits=[];
@@ -654,7 +663,7 @@ function renderTx(){
   const fc=UI.filterCat&&UI.filterCat!=='none'?cat(UI.filterCat):null;
   const ids=acctIds();
   return `
-  <div class="top"><h1>Операции</h1>${monthNav()}</div>
+  <div class="top">${UI.filterCat?backBtn('Обзор'):''}<h1>Операции</h1>${monthNav()}</div>
   <div class="search"><span style="color:var(--ink-3)">⌕</span><input id="q" type="search" placeholder="Поиск по операциям" value="${esc(UI.search)}" autocomplete="off"></div>
   <div class="chips">
     ${UI.filterCat?`<button class="chip on" data-act="filtercat" data-cat="">${fc?fc.e+' '+esc(fc.name):'Без категории'} ✕</button>`:''}
@@ -702,8 +711,50 @@ function ruleLabel(k){if(k==='atm')return 'Банкомат';if(k==='payment')re
 
 /* ============ sheets ============ */
 const root=document.getElementById('sheet-root');
-function openSheet(html){root.innerHTML=`<div class="overlay" data-act="closesheet"><div class="sheet" role="dialog"><div class="handle"></div>${html}</div></div>`;document.body.style.overflow='hidden';}
-function closeSheet(){root.innerHTML='';document.body.style.overflow='';}
+const SHEET_TOP='<div class="handle"></div><button class="x" data-act="closesheet" aria-label="Закрыть"><span>✕</span></button>';
+function openSheet(html){
+  const open=root.querySelector('.sheet');
+  if(open){open.innerHTML=SHEET_TOP+html;return;} // уже открыто: меняем содержимое без повторной анимации
+  root.innerHTML=`<div class="overlay" data-act="closesheet"><div class="sheet" role="dialog" aria-modal="true">${SHEET_TOP}${html}</div></div>`;
+  document.body.style.overflow='hidden';
+  dragToClose(root.querySelector('.sheet'));
+  if(!sheetInHistory){sheetInHistory=true;history.pushState({sheet:1},'');}
+}
+function closeSheet(fromBack){
+  if(!root.innerHTML)return;
+  root.innerHTML='';document.body.style.overflow='';
+  if(sheetInHistory&&!fromBack){sheetInHistory=false;skipPop++;history.back();}
+  else sheetInHistory=false;
+}
+// Свайп вниз закрывает окно, как в обычных приложениях
+function dragToClose(sheet){
+  let y0=null,t0=0,dy=0;
+  sheet.addEventListener('touchstart',e=>{if(sheet.scrollTop>0||e.touches.length>1){y0=null;return;}y0=e.touches[0].clientY;t0=Date.now();dy=0;},{passive:true});
+  sheet.addEventListener('touchmove',e=>{
+    if(y0===null)return;dy=e.touches[0].clientY-y0;
+    if(dy<=0){sheet.style.transform='';return;}
+    if(sheet.scrollTop>0){y0=null;sheet.style.transform='';return;}
+    e.preventDefault();sheet.classList.add('dragging');sheet.style.transform=`translateY(${dy}px)`;
+  },{passive:false});
+  sheet.addEventListener('touchend',()=>{
+    if(y0===null)return;y0=null;sheet.classList.remove('dragging');
+    const fast=dy>40&&dy/Math.max(1,Date.now()-t0)>0.6;
+    if(dy>110||fast){sheet.classList.add('settle');sheet.style.transform='translateY(110%)';const ov=root.querySelector('.overlay');if(ov)ov.classList.add('closing');setTimeout(()=>closeSheet(),200);}
+    else{sheet.classList.add('settle');sheet.style.transform='';setTimeout(()=>sheet.classList.remove('settle'),230);}
+  });
+}
+/* ============ назад ============ */
+// Шаги внутри приложения: выбранный счёт, переход к категории. Кнопка «Назад» и системный жест возвращают на шаг.
+let sheetInHistory=false,skipPop=0;const navStack=[];
+function pushNav(){navStack.push({tab:UI.tab,acct:UI.acct,filterCat:UI.filterCat});history.pushState({nav:navStack.length},'');}
+function goBack(){if(root.innerHTML){closeSheet();return;}if(navStack.length)history.back();}
+window.addEventListener('popstate',()=>{
+  if(skipPop){skipPop--;return;}
+  if(root.innerHTML){closeSheet(true);return;}
+  const prev=navStack.pop();
+  if(prev){UI.tab=prev.tab;UI.acct=prev.acct;UI.filterCat=prev.filterCat;render(true);}
+});
+function backBtn(label){return navStack.length?`<button class="back" data-act="back"><b>‹</b>${esc(label)}</button>`:'';}
 
 function catGrid(kind,selected,act='pickcat'){
   const cats=S.cats.filter(c=>c.k===kind);
@@ -923,14 +974,17 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now(
 
 /* ============ events ============ */
 document.addEventListener('click',e=>{
-  const tab=e.target.closest('[data-tab]');if(tab){UI.tab=tab.dataset.tab;if(UI.tab!=='tx'){UI.filterCat=null;}render();return;}
+  const tab=e.target.closest('[data-tab]');if(tab){
+    // повторный тап по открытой вкладке возвращает в её начало
+    if(UI.tab===tab.dataset.tab){UI.acct=null;UI.filterCat=null;UI.search='';navStack.length=0;render();return;}
+    UI.tab=tab.dataset.tab;if(UI.tab!=='tx'){UI.filterCat=null;}navStack.length=0;render();return;}
   const el=e.target.closest('[data-act]');if(!el)return;
   if(el.classList.contains('overlay')&&e.target!==el)return;
   const a=el.dataset.act;
   switch(a){
     case 'month':{const ms=monthsAvailable();const i=ms.indexOf(UI.month)+Number(el.dataset.d);if(ms[i]){UI.month=ms[i];render();}break;}
     case 'selmonth':UI.month=el.dataset.m;render();break;
-    case 'filtercat':UI.filterCat=el.dataset.cat||null;UI.tab='tx';render();break;
+    case 'filtercat':{const c=el.dataset.cat||null;if(c&&UI.tab!=='tx')pushNav();else if(!c&&navStack.length){history.back();break;}UI.filterCat=c;UI.tab='tx';render();break;}
     case 'toggletransfers':UI.showTransfers=!UI.showTransfers;render();break;
     case 'import':fileInput.click();break;
     case 'triage':openTriage();break;
@@ -943,7 +997,8 @@ document.addEventListener('click',e=>{
       if(k==='transfer'){if(all){S.rules[t.mkey]='__own';reapplyRule(t.mkey);}else t.locked=true;t.kind='transfer';t.cat=null;}
       else{if(S.rules[t.mkey]==='__own'){delete S.rules[t.mkey];reapplyRule(t.mkey);}t.kind=k;t.cat=null;}
       save();renderTxSheet();render(true);break;}
-    case 'selacct':UI.acct=UI.acct===el.dataset.id?null:el.dataset.id;render(true);break;
+    case 'selacct':{const id=el.dataset.id;if(UI.acct===id){if(navStack.length){history.back();break;}UI.acct=null;}else{if(!UI.acct)pushNav();UI.acct=id;}render(true);break;}
+    case 'back':goBack();break;
     case 'sync':syncNow(true).then(()=>{if(sheetState.kind==='banks'&&root.innerHTML)renderBanks();});break;
     case 'opensync':openSync();break;
     case 'syncsave':saveSync();break;
@@ -980,7 +1035,7 @@ document.addEventListener('click',e=>{
   }
 });
 document.addEventListener('input',e=>{if(e.target.id==='q'){UI.search=e.target.value;const pos=e.target.selectionStart;render();const q=document.getElementById('q');q.focus();try{q.setSelectionRange(pos,pos);}catch(x){}}});
-document.addEventListener('keydown',e=>{if(e.key==='Escape')closeSheet();});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')goBack();});
 
 render();
 syncNow();
