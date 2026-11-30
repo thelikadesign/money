@@ -674,6 +674,10 @@ function goalState(g){
   const left=monthsUntil(g.date);return {saved,gap,left,need:left?gap/left:null};
 }
 // Делит сумму A. Возвращает строки для показа.
+// Ровная сумма вверх: до 100 € — кратно 5, до 500 € — 10, до 2 000 € — 50, дальше — 100
+function niceUp(x){if(!(x>0))return 0;const st=x<100?5:x<500?10:x<2000?50:100;return Math.ceil(x/st-1e-9)*st;}
+const nf0=new Intl.NumberFormat('ru-RU',{style:'currency',currency:'EUR',maximumFractionDigits:0});
+function fmtR(v){return Math.abs(v-Math.round(v))<0.005?nf0.format(Math.round(v)).replace(/ /g,' '):fmt(v);}
 function splitIncome(A){
   const year=taxYear();const exp=expectedIncome(year);const taxReady=!!(S.tax.firstYear&&exp.v);
   const est=taxReady?taxFor(exp.v,year):null;
@@ -682,23 +686,25 @@ function splitIncome(A){
   const after=left;const notes=[];
   // подушка — первая после налогов
   const cs=cushionState();
-  if(cs.pct&&cs.target){const v=Math.min(after*cs.pct/100,cs.gap);if(v>0)rows.push({k:'cushion',label:'Подушка',v,c:PLAN_COLORS.cushion});left-=v;}
+  if(cs.pct&&cs.target){const v=Math.min(after*cs.pct/100,cs.gap);if(v>0)rows.push({k:'cushion',label:'Подушка',v,c:PLAN_COLORS.cushion,cap:cs.gap});left-=v;}
   // цели: по сроку считаем нужную долю, без срока — заданный процент
   const monthly=est&&exp.v?exp.v/12*(1-est.rate):(exp.v?exp.v/12:after);
   const goalRows=[];
   S.plan.goals.forEach((g,i)=>{const st=goalState(g);if(!st.gap)return;
     const share=st.need!=null&&monthly>0?Math.min(1,st.need/monthly):(+g.pct||0)/100;
-    let v=Math.min(after*share,st.gap);if(v>0)goalRows.push({k:'g'+i,label:g.name||'Цель',e:g.e,v,c:GOAL_COLORS[i%GOAL_COLORS.length]});});
+    let v=Math.min(after*share,st.gap);if(v>0)goalRows.push({k:'g'+i,label:g.name||'Цель',e:g.e,v,c:GOAL_COLORS[i%GOAL_COLORS.length],cap:st.gap});});
   const goalsSum=goalRows.reduce((s,r)=>s+r.v,0);
   if(goalsSum>left&&goalsSum>0){const k=Math.max(0,left)/goalsSum;goalRows.forEach(r=>r.v*=k);notes.push('Цели не помещаются в этот доход целиком, суммы уменьшены.');}
-  for(const r of goalRows){rows.push(r);left-=r.v;}
-  rows.push({k:'free',label:'Можно тратить',v:Math.max(0,left),c:PLAN_COLORS.free});
+  for(const r of goalRows)rows.push(r);
+  // откладываем ровными суммами вверх, центы и остаток — в «можно тратить»
+  let used=0;for(const r of rows){let v=niceUp(r.v);if(r.cap!=null)v=Math.min(v,r.cap);v=Math.max(0,Math.min(v,A-used));r.v=v;used+=v;}
+  rows.push({k:'free',label:'Можно тратить',v:Math.max(0,A-used),c:PLAN_COLORS.free});
   return {rows,taxReady,rate:est?est.rate:0,notes};
 }
 function splitView(A){
   const sp=splitIncome(A);const total=sp.rows.reduce((s,r)=>s+r.v,0)||1;
   return `<div class="split" role="img" aria-label="Как разложить ${fmt(A)}">${sp.rows.filter(r=>r.v>0.5).map(r=>`<i style="flex:${r.v/total};background:var(--${r.c})"></i>`).join('')}</div>
-  <div class="legend split-legend">${sp.rows.map(r=>`<div class="lg"><span class="sw" style="background:var(--${r.c});color:var(--${r.c})"></span><span class="nm">${r.e?r.e+' ':''}${esc(r.label)}</span><span class="am num">${fmt(r.v)}</span><span class="pc num">${Math.round(r.v/A*100)}%</span></div>`).join('')}</div>
+  <div class="legend split-legend">${sp.rows.map(r=>`<div class="lg"><span class="sw" style="background:var(--${r.c});color:var(--${r.c})"></span><span class="nm">${r.e?r.e+' ':''}${esc(r.label)}</span><span class="am num">${fmtR(r.v)}</span><span class="pc num">${Math.round(r.v/A*100)}%</span></div>`).join('')}</div>
   ${!sp.taxReady?`<button class="banner" data-act="taxsetup" style="margin-top:12px"><span>Настрой налоги, чтобы считать IRS и соцстрах</span><span class="arrow">›</span></button>`:''}
   ${sp.notes.map(n=>`<p class="hint">${esc(n)}</p>`).join('')}`;
 }
