@@ -662,8 +662,8 @@ function openTaxSetup(){
   const y=taxYear();const t=S.tax;const exp=expectedIncome(y);
   const pockets=[];for(const a of accountsList())for(const p of a.parts||[])if(p.id&&p.type==='pocket')pockets.push({id:p.id,name:(S.partNames[p.id]||p.name)+' · '+bankOf(a.id).name+' · '+fmt(p.bal)});
   openSheet(`<h2>Налоги</h2><div class="sub">Эти данные хранятся только на этом телефоне.</div>
-    <div class="field"><label>Год первого дохода в Португалии</label><input id="t-first" type="number" inputmode="numeric" placeholder="Например, 2023" value="${t.firstYear||''}"></div>
-    <div class="field"><label>Доход за ${y} год, примерно, €</label><input id="t-exp" type="number" inputmode="decimal" placeholder="${exp.v?Math.round(exp.v):'Например, 40000'}" value="${t.expected[y]||''}"></div>
+    <div class="field"><label>Год первого дохода в Португалии</label><input id="t-first" type="number" inputmode="numeric" placeholder="Например, 2021" value="${t.firstYear||''}"></div>
+    <div class="field"><label>Доход за ${y} год, примерно, €</label><input id="t-exp" type="number" inputmode="decimal" placeholder="${exp.v?Math.round(exp.v):'Например, 30000'}" value="${t.expected[y]||''}"></div>
     <div class="field"><label>Чем занимаешься</label></div>
     <div class="seg" style="margin-top:0"><button data-act="taxcoef" data-v="0.75" class="${(+t.coef||.75)===.75?'on':''}">Дизайн и др. профессии</button><button data-act="taxcoef" data-v="0.35" class="${+t.coef===.35?'on':''}">Другие услуги</button></div>
     <div class="toggle"><span>IRS Jovem</span><button class="sw ${t.jovem?'on':''}" data-act="taxjovem" role="switch" aria-checked="${!!t.jovem}"></button></div>
