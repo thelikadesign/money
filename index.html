@@ -349,9 +349,22 @@ const BANKS={revolut:{name:'Revolut',c:'p1'},wise:{name:'Wise',c:'p13'},caixa:{n
 const SYNC_DEFAULT='https://sheikh-buh.sazonkinalika.workers.dev';
 function bankOf(id){const a=S.accounts[id];return BANKS[a?a.bank:id]||{name:a&&a.name?a.name:'Счёт',c:'p14'};}
 function toEur(v,cur){if(cur==='EUR')return v;const r=S.rates[cur];return r?v*r:null;}
-// Вклады под проценты банк не передаёт: их сумму вписываешь сама, и они входят в баланс банка
+// Вклады под проценты банк не передаёт. Сумму вписываешь один раз, дальше она меняется сама:
+// переводы между своими счетами, где есть название вклада, плюс проценты по ставке.
 function depositsOf(bank){return (S.deposits||[]).filter(d=>d.bank===bank);}
-function acctTotal(a){let eur=0,miss=false;for(const p of a.parts){if(!p.bal)continue;const e=toEur(p.bal,p.cur);if(e==null)miss=true;else eur+=e;}for(const d of depositsOf(a.id))eur+=+d.amount||0;return {eur,miss};}
+function depCore(s){return String(s||'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();}
+function depMoves(d){
+  const core=depCore(d.name);if(!core)return [];const at=d.at||'';const old=!Array.isArray(d.base);const base=new Set(d.base||[]);
+  return S.tx.filter(t=>{if(t.kind!=='transfer'||t.acct!==d.bank)return false;const day=String(t.date).slice(0,10);
+    if(day<at||(day===at&&(old||base.has(day+'|'+t.amount))))return false;
+    return (' '+depCore(t.title+' '+(t.sub||'')+' '+(t.desc||''))+' ').includes(' '+core+' ');});
+}
+function depAmount(d){
+  const r=(+d.rate||0)/100/365;const days=s=>Math.max(0,Math.floor((Date.now()-toDate(String(s).slice(0,10)).getTime())/864e5));
+  let v=+d.amount||0,pct=v*r*days(d.at);for(const t of depMoves(d)){v-=t.amount;pct-=t.amount*r*days(t.date);}
+  return Math.max(0,Math.round((v+pct)*100)/100);
+}
+function acctTotal(a){let eur=0,miss=false;for(const p of a.parts){if(!p.bal)continue;const e=toEur(p.bal,p.cur);if(e==null)miss=true;else eur+=e;}for(const d of depositsOf(a.id))eur+=depAmount(d);return {eur,miss};}
 function accountsList(){return Object.values(S.accounts).filter(a=>a.parts&&a.parts.length).sort((a,b)=>acctTotal(b).eur-acctTotal(a).eur);}
 function acctIds(){const ids=new Set(accountsList().map(a=>a.id));for(const t of S.tx)if(t.acct&&t.acct!=='manual')ids.add(t.acct);return [...ids];}
 function fmtCur(v,cur){try{return new Intl.NumberFormat('ru-RU',{style:'currency',currency:cur,minimumFractionDigits:2,maximumFractionDigits:2}).format(v);}catch(e){return v.toFixed(2)+' '+cur;}}
@@ -664,7 +677,7 @@ function pocketBalance(){const id=S.tax.pocket;if(!id)return null;for(const a of
 // Приложение только подсказывает суммы, деньги перекладываешь сама.
 const PLAN_COLORS={ss:'p8',irs:'p2',cushion:'p3',free:'ink-3'};
 const GOAL_COLORS=['p1','p7','p5','p9','p13','p10','p6','p4'];
-function partBal(id){if(!id)return null;if(String(id).startsWith('dep:')){const d=(S.deposits||[]).find(x=>'dep:'+x.id===id);return d?+d.amount||0:null;}for(const a of Object.values(S.accounts))for(const p of a.parts||[])if(p.id===id)return p.bal;return null;}
+function partBal(id){if(!id)return null;if(String(id).startsWith('dep:')){const d=(S.deposits||[]).find(x=>'dep:'+x.id===id);return d?depAmount(d):null;}for(const a of Object.values(S.accounts))for(const p of a.parts||[])if(p.id===id)return p.bal;return null;}
 function isGenericPart(n){return /^(Конверт|Основной счёт|Конверты)( [A-Z]{3})?$/.test(String(n||''));}
 let curNames=null;try{curNames=new Intl.DisplayNames(['ru'],{type:'currency'});}catch(e){}
 const CUR_SHORT={EUR:'Евро',USD:'Доллар США',GBP:'Фунт стерлингов',CHF:'Швейцарский франк',PLN:'Злотый',RUB:'Рубль',AED:'Дирхам ОАЭ'};
@@ -675,7 +688,7 @@ function partName(p){
   return p.name;
 }
 function partLabel(id){if(String(id).startsWith('dep:')){const d=(S.deposits||[]).find(x=>'dep:'+x.id===id);return d?d.name:'';}for(const a of Object.values(S.accounts))for(const p of a.parts||[])if(p.id===id)return partName(p);return '';}
-function pocketOptions(sel){const out=[];for(const a of accountsList())for(const p of a.parts||[])if(p.id&&p.type==='pocket')out.push(`<option value="${esc(p.id)}" ${sel===p.id?'selected':''}>${esc(partName(p)+' · '+bankOf(a.id).name+' · '+fmt(p.bal))}</option>`);for(const d of S.deposits||[])out.push(`<option value="dep:${esc(d.id)}" ${sel==='dep:'+d.id?'selected':''}>${esc(d.name+' · вклад · '+fmt(+d.amount||0))}</option>`);return out;}
+function pocketOptions(sel){const out=[];for(const a of accountsList())for(const p of a.parts||[])if(p.id&&p.type==='pocket')out.push(`<option value="${esc(p.id)}" ${sel===p.id?'selected':''}>${esc(partName(p)+' · '+bankOf(a.id).name+' · '+fmt(p.bal))}</option>`);for(const d of S.deposits||[])out.push(`<option value="dep:${esc(d.id)}" ${sel==='dep:'+d.id?'selected':''}>${esc(d.name+' · вклад · '+fmt(depAmount(d)))}</option>`);return out;}
 // Средние траты в месяц за последние три полных месяца
 function avgSpend(){
   const now=today();const months=[addMonths(now.slice(0,7),-1),addMonths(now.slice(0,7),-2),addMonths(now.slice(0,7),-3)];
@@ -854,19 +867,20 @@ function acctCards(accts){
     return `<button class="acct ${on?'on':''}" data-act="selacct" data-id="${esc(a.id)}" aria-pressed="${on}"><span class="bk"><span class="dot" style="background:var(--${b.c})"></span>${esc(b.name)}</span><b class="num">${fmtNeg(acctTotal(a).eur)}</b><span class="n">${a.src==='csv'?'По выписке от '+shortDate(a.at):'Обновляется само'}</span></button>`;}).join('')}</div>`;
 }
 function depositsBlock(bank){
-  const ds=depositsOf(bank);const sum=ds.reduce((s,d)=>s+(+d.amount||0),0);
+  const ds=depositsOf(bank);const sum=ds.reduce((s,d)=>s+depAmount(d),0);
   return `<div class="group"><h3><span>Вклады</span>${ds.length?`<span class="num">${fmt(sum)}</span>`:''}</h3><div class="list">
-    ${ds.map(d=>`<button class="row" data-act="depedit" data-id="${esc(d.id)}"><div class="ic">🏦</div><div class="tx"><div class="t">${esc(d.name)}</div><div class="s">${+d.rate?`${String(+d.rate).replace('.',',')}% годовых · ≈ +${fmt((+d.amount||0)*(+d.rate)/100/12)} в месяц · `:''}обновлено ${esc(shortDate(d.at))}</div></div><div class="a num">${fmt(+d.amount||0)}</div></button>`).join('')}
-    <button class="row" data-act="depedit" data-id="" data-bank="${esc(bank)}"><div class="ic">＋</div><div class="tx"><div class="t">Добавить вклад</div><div class="s">${ds.length?'Ещё один вклад под проценты':'Банк не передаёт вклады под проценты, впиши сумму сама'}</div></div></button>
+    ${ds.map(d=>`<button class="row" data-act="depedit" data-id="${esc(d.id)}"><div class="ic">🏦</div><div class="tx"><div class="t">${esc(d.name)}</div><div class="s">${+d.rate?`${String(+d.rate).replace('.',',')}% годовых · ≈ +${fmt(depAmount(d)*(+d.rate)/100/12)} в месяц`:'Обновляется по переводам'}</div></div><div class="a num">${fmt(depAmount(d))}</div></button>`).join('')}
+    <button class="row" data-act="depedit" data-id="" data-bank="${esc(bank)}"><div class="ic">＋</div><div class="tx"><div class="t">Добавить вклад</div><div class="s">${ds.length?'Ещё один вклад под проценты':'Банк их не передаёт: впиши сумму один раз, дальше она обновится сама'}</div></div></button>
   </div></div>`;
 }
 function openDeposit(id,bank){
   const d=id?(S.deposits||[]).find(x=>x.id===id):{name:'',amount:'',rate:'',bank};if(!d)return;
-  sheetState={dep:id||null,bank:d.bank||bank};
-  openSheet(`<h2>${id?'Вклад':'Новый вклад'}</h2><div class="sub">Сумму обновляй, когда пополняешь или снимаешь. Она входит в общий баланс.</div>
-    <div class="field"><label>Название</label><input id="d-name" type="text" placeholder="Например, вклад на год" value="${esc(d.name)}"></div>
-    <div class="field"><label>Сколько сейчас на вкладе, €</label><input id="d-amount" type="number" inputmode="decimal" value="${d.amount||''}"></div>
+  sheetState={dep:id||null,bank:d.bank||bank};const mv=id?depMoves(d).slice().sort((a,b)=>b.date.localeCompare(a.date)):[];
+  openSheet(`<h2>${id?'Вклад':'Новый вклад'}</h2><div class="sub">Название пиши как в банке. Сумму впиши один раз: пополнения, снятия и проценты приложение дальше учтёт само.</div>
+    <div class="field"><label>Название</label><input id="d-name" type="text" placeholder="Например, Savings" value="${esc(d.name)}"></div>
+    <div class="field"><label>Сколько сейчас на вкладе, €</label><input id="d-amount" type="number" inputmode="decimal" value="${id?depAmount(d):''}"></div>
     <div class="field"><label>Ставка, % годовых (можно пусто)</label><input id="d-rate" type="number" inputmode="decimal" step="0.01" value="${d.rate||''}"></div>
+    ${mv.length?`<div class="group"><h3><span>Учтено само</span></h3><div class="list">${mv.slice(0,8).map(t=>`<div class="row"><div class="ic">${t.amount<0?'＋':'−'}</div><div class="tx"><div class="t">${t.amount<0?'Пополнение':'Снятие'}</div><div class="s">${esc(shortDate(t.date))}</div></div><div class="a num">${fmt(Math.abs(t.amount))}</div></div>`).join('')}</div></div>`:''}
     <div class="actions"><button class="btn block" data-act="depsave">Сохранить</button>${id?`<button class="btn danger block" data-act="depdel">Удалить вклад</button>`:''}</div>`);
 }
 // Внутри счёта как в Revolut: сначала валютные счета, потом конверты, пустые тоже
@@ -1341,7 +1355,9 @@ document.addEventListener('click',e=>{
     case 'depedit':openDeposit(el.dataset.id,el.dataset.bank);break;
     case 'depsave':{const g=id=>document.getElementById(id);const name=g('d-name').value.trim().slice(0,40);const amount=Math.max(0,parseNum(g('d-amount').value));const rate=Math.max(0,parseNum(g('d-rate').value));
       if(!name){toast('Нужно название');break;}
-      if(sheetState.dep){const d=S.deposits.find(x=>x.id===sheetState.dep);Object.assign(d,{name,amount,rate,at:today()});}else S.deposits.push({id:uid(),name,amount,rate,bank:sheetState.bank,at:today()});
+      let d=sheetState.dep&&S.deposits.find(x=>x.id===sheetState.dep);if(!d){d={id:uid(),bank:sheetState.bank};S.deposits.push(d);}
+      // сумма верна на сегодня: переводы, которые уже есть, повторно не прибавляем
+      Object.assign(d,{name,amount,rate,at:today(),base:[]});d.base=depMoves(d).map(t=>String(t.date).slice(0,10)+'|'+t.amount);
       save();closeSheet();render(true);toast('Сохранено');break;}
     case 'depdel':{if(confirm('Удалить вклад из приложения? В банке ничего не изменится.')){S.deposits=S.deposits.filter(x=>x.id!==sheetState.dep);save();closeSheet();render(true);}break;}
     case 'renamepart':{const v=prompt('Название',el.dataset.name||'');if(v!==null){const n=v.trim().slice(0,40);if(n)S.partNames[el.dataset.id]=n;else delete S.partNames[el.dataset.id];save();render(true);}break;}
