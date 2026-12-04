@@ -347,7 +347,7 @@ const BANKS={revolut:{name:'Revolut',c:'p1'},wise:{name:'Wise',c:'p13'},caixa:{n
 const SYNC_DEFAULT='https://sheikh-buh.sazonkinalika.workers.dev';
 function bankOf(id){const a=S.accounts[id];return BANKS[a?a.bank:id]||{name:a&&a.name?a.name:'Счёт',c:'p14'};}
 function toEur(v,cur){if(cur==='EUR')return v;const r=S.rates[cur];return r?v*r:null;}
-function acctTotal(a){let eur=0,miss=false;for(const p of a.parts){const e=toEur(p.bal,p.cur);if(e==null)miss=true;else eur+=e;}return {eur,miss};}
+function acctTotal(a){let eur=0,miss=false;for(const p of a.parts){if(!p.bal)continue;const e=toEur(p.bal,p.cur);if(e==null)miss=true;else eur+=e;}return {eur,miss};}
 function accountsList(){return Object.values(S.accounts).filter(a=>a.parts&&a.parts.length).sort((a,b)=>acctTotal(b).eur-acctTotal(a).eur);}
 function acctIds(){const ids=new Set(accountsList().map(a=>a.id));for(const t of S.tx)if(t.acct&&t.acct!=='manual')ids.add(t.acct);return [...ids];}
 function fmtCur(v,cur){try{return new Intl.NumberFormat('ru-RU',{style:'currency',currency:cur,minimumFractionDigits:2,maximumFractionDigits:2}).format(v);}catch(e){return v.toFixed(2)+' '+cur;}}
@@ -661,7 +661,13 @@ const PLAN_COLORS={ss:'p8',irs:'p2',cushion:'p3',free:'ink-3'};
 const GOAL_COLORS=['p1','p7','p5','p9','p13','p10','p6','p4'];
 function partBal(id){if(!id)return null;for(const a of Object.values(S.accounts))for(const p of a.parts||[])if(p.id===id)return p.bal;return null;}
 function isGenericPart(n){return /^(Конверт|Основной счёт|Конверты)( [A-Z]{3})?$/.test(String(n||''));}
-function partName(p){return (isGenericPart(p.name)&&p.id&&S.partNames[p.id])||p.name;}
+let curNames=null;try{curNames=new Intl.DisplayNames(['ru'],{type:'currency'});}catch(e){}
+function curName(c){let n='';try{n=curNames?curNames.of(c):'';}catch(e){}return n?n[0].toUpperCase()+n.slice(1):c;}
+function partName(p){
+  if(p.id&&isGenericPart(p.name)&&S.partNames[p.id])return S.partNames[p.id];
+  if(p.type==='main'&&/^Основной счёт/.test(p.name))return curName(p.cur);
+  return p.name;
+}
 function partLabel(id){for(const a of Object.values(S.accounts))for(const p of a.parts||[])if(p.id===id)return partName(p);return '';}
 function pocketOptions(sel){const out=[];for(const a of accountsList())for(const p of a.parts||[])if(p.id&&p.type==='pocket')out.push(`<option value="${esc(p.id)}" ${sel===p.id?'selected':''}>${esc(partName(p)+' · '+bankOf(a.id).name+' · '+fmt(p.bal))}</option>`);return out;}
 // Средние траты в месяц за последние три полных месяца
@@ -841,11 +847,17 @@ function acctCards(accts){
   return `<div class="accts">${accts.map(a=>{const b=bankOf(a.id);const on=UI.acct===a.id;
     return `<button class="acct ${on?'on':''}" data-act="selacct" data-id="${esc(a.id)}" aria-pressed="${on}"><span class="bk"><span class="dot" style="background:var(--${b.c})"></span>${esc(b.name)}</span><b class="num">${fmtNeg(acctTotal(a).eur)}</b><span class="n">${a.src==='csv'?'По выписке от '+shortDate(a.at):'Обновляется само'}</span></button>`;}).join('')}</div>`;
 }
+// Внутри счёта как в Revolut: сначала валютные счета, потом конверты, пустые тоже
 function acctParts(a){
   const ic={main:'💳',pocket:'✉️',currency:'💱'};
-  return `<div class="group"><h3><span>Внутри счёта</span></h3><div class="list">${a.parts.map(p=>{const e=toEur(p.bal,p.cur);
-    const nm=partName(p);const inner=`<div class="ic">${ic[p.type]||'💳'}</div><div class="tx"><div class="t">${esc(nm)}</div>${p.cur!=='EUR'?`<div class="s">${e==null?'курс пока неизвестен':'≈ '+fmtNeg(e)}</div>`:''}</div><div class="a num">${p.cur==='EUR'?fmtNeg(p.bal):esc(fmtCur(p.bal,p.cur))}</div>`;
-    return p.id&&isGenericPart(p.name)?`<button class="row" data-act="renamepart" data-id="${esc(p.id)}" data-name="${esc(nm)}">${inner}</button>`:`<div class="row">${inner}</div>`;}).join('')}</div>${a.parts.some(p=>p.id&&p.type==='pocket'&&isGenericPart(p.name))?`<p class="hint">Название этого конверта Revolut пока не прислал. Нажми на строку, чтобы назвать его.</p>`:''}</div>`;
+  const row=p=>{const e=toEur(p.bal,p.cur);const nm=partName(p);
+    const inner=`<div class="ic">${p.type==='main'&&p.cur!=='EUR'?'💱':ic[p.type]||'💳'}</div><div class="tx"><div class="t">${esc(nm)}</div>${p.cur!=='EUR'&&p.bal?`<div class="s">${e==null?'курс пока неизвестен':'≈ '+fmtNeg(e)}</div>`:''}</div><div class="a num ${p.bal?'':'muted'}">${p.cur==='EUR'?fmtNeg(p.bal):esc(fmtCur(p.bal,p.cur))}</div>`;
+    return p.id&&p.type==='pocket'&&isGenericPart(p.name)?`<button class="row" data-act="renamepart" data-id="${esc(p.id)}" data-name="${esc(nm)}">${inner}</button>`:`<div class="row">${inner}</div>`;};
+  const mains=a.parts.filter(p=>p.type!=='pocket').sort((x,y)=>(x.cur==='EUR'?0:1)-(y.cur==='EUR'?0:1)||y.bal-x.bal);
+  const pockets=a.parts.filter(p=>p.type==='pocket').sort((x,y)=>y.bal-x.bal);
+  const pocketsSum=pockets.reduce((s,p)=>s+(toEur(p.bal,p.cur)||0),0);
+  return `${mains.length?`<div class="group"><h3><span>Счета</span></h3><div class="list">${mains.map(row).join('')}</div></div>`:''}
+  ${pockets.length?`<div class="group"><h3><span>Конверты</span><span class="num">${fmt(pocketsSum)}</span></h3><div class="list">${pockets.map(row).join('')}</div>${pockets.some(p=>p.id&&isGenericPart(p.name))?`<p class="hint">Если название не подтянулось из Revolut, нажми на конверт и назови его.</p>`:''}</div>`:''}`;
 }
 function plural(n,a,b,c){const m=n%100;if(m>=11&&m<=19)return c;const l=n%10;if(l===1)return a;if(l>=2&&l<=4)return b;return c;}
 function emptyState(){return `<div class="empty"><div class="big">💶</div><p>Подключи банки, и балансы с операциями будут приходить сами. Или загрузи выписку Revolut в CSV.</p><div class="actions"><button class="btn" data-act="opensync">Подключить банки</button><button class="btn secondary" data-act="import">Загрузить выписку</button></div><p class="hint" style="margin-top:18px">В Revolut: счёт → Выписка → формат CSV → скачать.</p></div>`;}
