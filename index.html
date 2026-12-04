@@ -174,6 +174,7 @@ main>*:nth-child(2){animation-delay:.04s}main>*:nth-child(3){animation-delay:.08
 .back{display:inline-flex;align-items:center;gap:2px;color:var(--accent);font-size:16px;font-weight:600;min-height:44px;padding:0 8px 0 0;margin:-6px 0 -4px}
 .back b{font-size:24px;font-weight:400;line-height:1;margin-top:-2px}
 .top .back{flex-basis:100%;justify-content:flex-start}
+.sheet .sheet-back{margin:-8px 0 2px}
 .sheet h2{font-size:24px;font-weight:700;letter-spacing:-.03em;margin-bottom:4px}
 .sheet .sub{color:var(--ink-2);font-size:14px;margin-bottom:14px}
 .sheet .amt{font-size:38px;font-weight:700;letter-spacing:-.04em;margin:4px 0 2px}
@@ -773,7 +774,7 @@ function saveGoal(){
 function openTaxSetup(){
   const y=taxYear();const t=S.tax;const exp=expectedIncome(y);
   const pockets=[];for(const a of accountsList())for(const p of a.parts||[])if(p.id&&p.type==='pocket')pockets.push({id:p.id,name:partName(p)+' · '+bankOf(a.id).name+' · '+fmt(p.bal)});
-  openSheet(`<h2>Налоги</h2><div class="sub">Эти данные хранятся только на этом телефоне.</div>
+  openSheet(`<h2>Данные для налогов</h2><div class="sub">Эти данные хранятся только на этом телефоне.</div>
     <div class="field"><label>Год первого дохода в Португалии</label><input id="t-first" type="number" inputmode="numeric" placeholder="Например, 2021" value="${t.firstYear||''}"></div>
     <div class="field"><label>Доход за ${y} год, примерно, €</label><input id="t-exp" type="number" inputmode="decimal" placeholder="${exp.v?Math.round(exp.v):'Например, 30000'}" value="${t.expected[y]||''}"></div>
     <div class="field"><label>Чем занимаешься</label></div>
@@ -958,16 +959,34 @@ function ruleLabel(k){if(k==='atm')return 'Банкомат';if(k==='payment')re
 /* ============ sheets ============ */
 const root=document.getElementById('sheet-root');
 const SHEET_TOP='<div class="handle"></div><button class="x" data-act="closesheet" aria-label="Закрыть"><span>✕</span></button>';
+// Окна внутри окон: открыли из другого окна — появляется «‹ Назад», он возвращает на шаг. Крестик закрывает всё.
+// Экран узнаём по заголовку: тот же заголовок — обновляем на месте, новый — шаг вглубь, заголовок из прошлых шагов — возврат к нему.
+let sheetStack=[];
+function sheetKey(html){const m=String(html).match(/<h2>([\s\S]*?)<\/h2>/);return m?m[1]:'';}
+function sheetBackBtn(){return sheetStack.length?'<button class="back sheet-back" data-act="sheetback"><b>‹</b>Назад</button>':'';}
 function openSheet(html){
-  const open=root.querySelector('.sheet');
-  if(open){open.innerHTML=SHEET_TOP+html;return;} // уже открыто: меняем содержимое без повторной анимации
+  const open=root.querySelector('.sheet');const key=sheetKey(html);
+  if(open){
+    const cur=open.dataset.key;
+    if(key!==cur){const i=sheetStack.findIndex(x=>x.key===key);
+      if(i>=0)sheetStack=sheetStack.slice(0,i); // вернулись к экрану, который уже был
+      else sheetStack.push({key:cur,html:open.dataset.html,state:sheetState});}
+    open.dataset.key=key;open.dataset.html=html;open.innerHTML=SHEET_TOP+sheetBackBtn()+html;open.scrollTop=0;return;
+  }
+  sheetStack=[];
   root.innerHTML=`<div class="overlay" data-act="closesheet"><div class="sheet" role="dialog" aria-modal="true">${SHEET_TOP}${html}</div></div>`;
+  const sh=root.querySelector('.sheet');sh.dataset.key=key;sh.dataset.html=html;
   document.body.style.overflow='hidden';
   dragToClose(root.querySelector('.sheet'));
   if(!sheetInHistory){sheetInHistory=true;history.pushState({sheet:1},'');}
 }
+function sheetBack(){
+  const open=root.querySelector('.sheet');const prev=sheetStack.pop();
+  if(!open||!prev){closeSheet();return;}
+  sheetState=prev.state;open.dataset.key=prev.key;open.dataset.html=prev.html;open.innerHTML=SHEET_TOP+sheetBackBtn()+prev.html;open.scrollTop=0;
+}
 function closeSheet(fromBack){
-  if(!root.innerHTML)return;
+  if(!root.innerHTML)return;sheetStack=[];
   root.innerHTML='';document.body.style.overflow='';
   if(sheetInHistory&&!fromBack){sheetInHistory=false;skipPop++;history.back();}
   else sheetInHistory=false;
@@ -996,7 +1015,7 @@ function pushNav(){navStack.push({tab:UI.tab,acct:UI.acct,filterCat:UI.filterCat
 function goBack(){if(root.innerHTML){closeSheet();return;}if(navStack.length)history.back();}
 window.addEventListener('popstate',()=>{
   if(skipPop){skipPop--;return;}
-  if(root.innerHTML){closeSheet(true);return;}
+  if(root.innerHTML){if(sheetStack.length){sheetBack();history.pushState({sheet:1},'');}else closeSheet(true);return;}
   const prev=navStack.pop();
   if(prev){UI.tab=prev.tab;UI.acct=prev.acct;UI.filterCat=prev.filterCat;render(true);}
 });
@@ -1051,7 +1070,7 @@ function openTriagePick(mkey){
   openSheet(`<h2>${esc(prettyTitle(t.title))}</h2><div class="sub">${S.tx.filter(x=>x.mkey===mkey).length} ${plural(S.tx.filter(x=>x.mkey===mkey).length,'операция','операции','операций')} · правило применится ко всем</div>
     <div class="seg"><button data-act="triagekind" data-k="expense" class="${t.kind==='expense'?'on':''}">Расход</button><button data-act="triagekind" data-k="income" class="${t.kind==='income'?'on':''}">Доход</button></div>
     ${catGrid(t.kind,null,'triagecat')}
-    <div class="actions"><button class="btn secondary block" data-act="triage">← Назад к списку</button></div>`);
+`);
 }
 
 function openAdd(){
@@ -1090,7 +1109,7 @@ function openImportResult(r,stats){
 }
 function openBackup(){
   const json=JSON.stringify(Object.assign({},S,{sync:undefined}));
-  openSheet(`<h2>Резервная копия</h2><div class="sub">Скопируй этот текст и сохрани в Заметки или файл. По нему можно восстановить всё на другом устройстве.</div>
+  openSheet(`<h2>Копия данных</h2><div class="sub">Скопируй этот текст и сохрани в Заметки или файл. По нему можно восстановить всё на другом устройстве.</div>
     <div class="field"><textarea id="bk" readonly>${esc(json)}</textarea></div>
     <div class="actions"><button class="btn block" data-act="copybk">Скопировать</button><button class="btn secondary block" data-act="closesheet">Закрыть</button></div>`);
 }
@@ -1245,6 +1264,7 @@ document.addEventListener('click',e=>{
       save();renderTxSheet();render(true);break;}
     case 'selacct':{const id=el.dataset.id;if(UI.acct===id){if(navStack.length){history.back();break;}UI.acct=null;}else{if(!UI.acct)pushNav();UI.acct=id;}render(true);break;}
     case 'back':goBack();break;
+    case 'sheetback':sheetBack();break;
     case 'sync':syncNow(true).then(()=>{if(sheetState.kind==='banks'&&root.innerHTML)renderBanks();});break;
     case 'opensync':openSync();break;
     case 'syncsave':saveSync();break;
@@ -1264,7 +1284,7 @@ document.addEventListener('click',e=>{
     case 'taxhow':openTaxHow();break;
     case 'taxcoef':readTaxFields();S.tax.coef=+el.dataset.v;openTaxSetup();break;
     case 'taxjovem':readTaxFields();S.tax.jovem=!S.tax.jovem;openTaxSetup();break;
-    case 'taxsave':readTaxFields();save();closeSheet();render(true);toast('Сохранено');break;
+    case 'taxsave':readTaxFields();save();render(true);if(sheetStack.length)openTaxes();else closeSheet();toast('Сохранено');break;
     case 'recurhide':S.recurHide[el.dataset.k]=true;save();openRecurring();render(true);break;
     case 'recurshow':delete S.recurHide[el.dataset.k];save();openRecurring();render(true);break;
     case 'renamepart':{const v=prompt('Название',el.dataset.name||'');if(v!==null){const n=v.trim().slice(0,40);if(n)S.partNames[el.dataset.id]=n;else delete S.partNames[el.dataset.id];save();render(true);}break;}
