@@ -538,7 +538,7 @@ function renderOverview(){
   ${unc?`<button class="banner" data-act="triage"><span>Без категории: ${unc} ${plural(unc,'операция','операции','операций')}. Разобрать</span><span class="arrow">›</span></button>`:''}
   ${st.exp?`<div class="card"><h2>По категориям</h2><div class="donut-wrap">${donut(slices,st.exp)}<div class="legend">${slices.map(s=>{
       const name=s.rest?'Остальное':s.c?s.c.name:'Без категории';const col=s.col;
-      return `<button data-act="filtercat" data-cat="${s.rest?'':s.id}"><span class="sw" style="background:${col};color:${col}"></span><span class="nm">${esc(name)}</span><span class="am num">${fmt(s.v)}</span><span class="pc num">${Math.round(s.v/st.exp*100)}%</span></button>`;}).join('')}</div></div></div>`
+      return `<button data-act="filtercat" data-cat="${s.rest?'__rest':s.id}"${s.rest?` data-ids="${esc(rest.map(([id])=>id).join(','))}"`:''}><span class="sw" style="background:${col};color:${col}"></span><span class="nm">${esc(name)}</span><span class="am num">${fmt(s.v)}</span><span class="pc num">${Math.round(s.v/st.exp*100)}%</span></button>`;}).join('')}</div></div></div>`
     :`<div class="card"><h2>По категориям</h2><p class="muted" style="font-size:15px">${S.tx.length&&S.tx[0].date.slice(0,7)<UI.month?`За этот месяц данных ещё нет. Последняя операция: ${shortDate(S.tx[0].date)}.`:'В этом месяце расходов пока нет.'}</p></div>`}
   <div class="card"><h2>Расходы по месяцам</h2>${bars()}</div>
   ${rest.length||top.length>3?`<div class="group"><h3><span>Все категории</span><span class="num">${fmt(st.exp)}</span></h3><div class="list">${st.cats.map(([id,v])=>{const c=id==='none'?null:cat(id);return `<button class="row" data-act="filtercat" data-cat="${id==='none'?'none':id}">${catIcon(c)}<div class="tx"><div class="t">${c?esc(c.name):'Без категории'}</div><div class="s">${Math.round(v/st.exp*100)}% расходов</div></div><div class="a num">${fmt(v)}</div><span class="chev">›</span></button>`;}).join('')}</div></div>`:''}
@@ -884,20 +884,23 @@ function renderTx(){
   let list=txMonth(UI.month);
   if(!UI.showTransfers)list=list.filter(t=>t.kind!=='transfer');
   if(UI.filterCat==='none')list=list.filter(t=>!t.cat&&t.kind!=='transfer');
+  else if(UI.filterCat==='__rest')list=list.filter(t=>t.kind==='expense'&&!t.excluded&&(UI.restCats||[]).includes(t.cat||'none'));
   else if(UI.filterCat)list=list.filter(t=>t.cat===UI.filterCat);
   if(q)list=list.filter(t=>norm(t.title+' '+t.sub+' '+t.desc+' '+(t.cat&&cat(t.cat)?cat(t.cat).name:'')).includes(q));
   const days={};for(const t of list){const d=t.date.slice(0,10);(days[d]=days[d]||[]).push(t);}
-  const fc=UI.filterCat&&UI.filterCat!=='none'?cat(UI.filterCat):null;
+  const fc=UI.filterCat&&UI.filterCat!=='none'&&UI.filterCat!=='__rest'?cat(UI.filterCat):null;
+  const restNames=UI.filterCat==='__rest'?(UI.restCats||[]).map(id=>id==='none'?'Без категории':(cat(id)||{}).name).filter(Boolean):[];
   const ids=acctIds();
   return `
   <div class="top">${UI.filterCat?backBtn('Обзор'):''}<h1>Операции</h1>${monthNav()}</div>
   <div class="search"><span style="color:var(--ink-3)">⌕</span><input id="q" type="search" placeholder="Поиск по операциям" value="${esc(UI.search)}" autocomplete="off"></div>
   <div class="chips">
-    ${UI.filterCat?`<button class="chip on" data-act="filtercat" data-cat="">${fc?fc.e+' '+esc(fc.name):'Без категории'} ✕</button>`:''}
+    ${UI.filterCat?`<button class="chip on" data-act="filtercat" data-cat="">${UI.filterCat==='__rest'?'Остальное':fc?fc.e+' '+esc(fc.name):'Без категории'} ✕</button>`:''}
     ${ids.length>1?ids.map(id=>`<button class="chip ${UI.acct===id?'on':''}" data-act="selacct" data-id="${esc(id)}" aria-pressed="${UI.acct===id}">${esc(bankOf(id).name)}${UI.acct===id?' ✓':''}</button>`).join(''):''}
     <button class="chip ${UI.showTransfers?'on':''}" data-act="toggletransfers">Между своими ${UI.showTransfers?'✓':''}</button>
     <button class="chip" data-act="addtx">+ Вручную</button>
   </div>
+  ${restNames.length?`<p class="hint">В «Остальное» входят: ${esc(restNames.join(', '))}.</p>`:''}
   ${!list.length?`<p class="empty" style="padding-top:40px">Ничего не найдено за ${monthLabel(UI.month).toLowerCase()}.</p>`:''}
   ${Object.keys(days).sort().reverse().map(d=>{const items=days[d];const sum=items.filter(counted).reduce((s,t)=>s+(t.kind==='expense'?t.amount:0),0);
     return `<div class="group"><h3><span>${dayLabel(d)}</span><span class="num">${sum?fmtNeg(sum):''}</span></h3><div class="list">${items.map(txRow).join('')}</div></div>`;}).join('')}
@@ -1249,7 +1252,7 @@ document.addEventListener('click',e=>{
   switch(a){
     case 'month':{const ms=monthsAvailable();const i=ms.indexOf(UI.month)+Number(el.dataset.d);if(ms[i]){UI.month=ms[i];render();}break;}
     case 'selmonth':UI.month=el.dataset.m;render();break;
-    case 'filtercat':{const c=el.dataset.cat||null;if(c&&UI.tab!=='tx')pushNav();else if(!c&&navStack.length){history.back();break;}UI.filterCat=c;UI.tab='tx';render();break;}
+    case 'filtercat':{const c=el.dataset.cat||null;if(c==='__rest')UI.restCats=String(el.dataset.ids||'').split(',').filter(Boolean);if(c&&UI.tab!=='tx')pushNav();else if(!c&&navStack.length){history.back();break;}UI.filterCat=c;UI.tab='tx';render();break;}
     case 'toggletransfers':UI.showTransfers=!UI.showTransfers;render();break;
     case 'import':fileInput.click();break;
     case 'triage':openTriage();break;
