@@ -175,6 +175,9 @@ main>*:nth-child(2){animation-delay:.04s}main>*:nth-child(3){animation-delay:.08
 .back b{font-size:24px;font-weight:400;line-height:1;margin-top:-2px}
 .top .back{flex-basis:100%;justify-content:flex-start}
 .sheet .sheet-back{margin:-8px 0 2px}
+.sheet .ops{margin-top:4px}
+.sheet .ops .kv{font-size:14px;padding:8px 0}
+.sheet .ops .kv span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .sheet h2{font-size:24px;font-weight:700;letter-spacing:-.03em;margin-bottom:4px}
 .sheet .sub{color:var(--ink-2);font-size:14px;margin-bottom:14px}
 .sheet .amt{font-size:38px;font-weight:700;letter-spacing:-.04em;margin:4px 0 2px}
@@ -1067,10 +1070,18 @@ function openTriage(){
   openSheet(`<h2>Без категории</h2><div class="sub">${list.length} ${plural(list.length,'операция','операции','операций')}. Выбери категорию один раз, и она запомнится.</div>
     <div class="list">${arr.map(g=>`<button class="row" data-act="triagepick" data-mkey="${esc(g.mkey)}"><div class="ic">?</div><div class="tx"><div class="t">${esc(prettyTitle(g.title))}</div><div class="s">${g.n} ${plural(g.n,'операция','операции','операций')} · ${g.kind==='income'?'доход':'расход'}</div></div><div class="a num">${fmtS(g.sum)}</div><span class="chev">›</span></button>`).join('')}</div>`);
 }
-function openTriagePick(mkey){
+// Список самих операций: когда, где и сколько. Если их много, сначала пять последних.
+function opsList(list,all){
+  const shown=all?list:list.slice(0,5);
+  return `<div class="ops">${shown.map(x=>`<div class="kv"><span>${esc(shortDate(x.date))}${x.acct&&x.acct!=='manual'?' · '+esc(bankOf(x.acct).name):''}${x.sub?' · '+esc(x.sub):''}</span><b class="num ${x.amount>0?'good':''}">${x.amount>0?'+'+fmt(x.amount):fmtNeg(x.amount)}</b></div>`).join('')}</div>
+  ${list.length>5&&!all?`<button class="chip" data-act="opsall" style="margin-top:8px">Показать все ${list.length}</button>`:''}`;
+}
+function openTriagePick(mkey,all){
   const t=S.tx.find(x=>x.mkey===mkey&&!x.cat);if(!t)return openTriage();
-  sheetState={triageMkey:mkey,kind:t.kind};
-  openSheet(`<h2>${esc(prettyTitle(t.title))}</h2><div class="sub">${S.tx.filter(x=>x.mkey===mkey).length} ${plural(S.tx.filter(x=>x.mkey===mkey).length,'операция','операции','операций')} · правило применится ко всем</div>
+  sheetState={triageMkey:mkey,kind:t.kind,all:!!all};
+  const ops=S.tx.filter(x=>x.mkey===mkey).sort((a,b)=>b.date.localeCompare(a.date));const sum=ops.reduce((s,x)=>s+x.amount,0);
+  openSheet(`<h2>${esc(prettyTitle(t.title))}</h2><div class="sub">${ops.length} ${plural(ops.length,'операция','операции','операций')} на ${fmt(Math.abs(sum))} · правило применится ко всем</div>
+    ${opsList(ops,all)}
     <div class="seg"><button data-act="triagekind" data-k="expense" class="${t.kind==='expense'?'on':''}">Расход</button><button data-act="triagekind" data-k="income" class="${t.kind==='income'?'on':''}">Доход</button></div>
     ${catGrid(t.kind,null,'triagecat')}
 `);
@@ -1257,7 +1268,8 @@ document.addEventListener('click',e=>{
     case 'import':fileInput.click();break;
     case 'triage':openTriage();break;
     case 'triagepick':openTriagePick(el.dataset.mkey);break;
-    case 'triagekind':{const mk=sheetState.triageMkey;for(const t of S.tx)if(t.mkey===mk){t.kind=el.dataset.k;}save();openTriagePick(mk);break;}
+    case 'triagekind':{const mk=sheetState.triageMkey;for(const t of S.tx)if(t.mkey===mk){t.kind=el.dataset.k;}save();openTriagePick(mk,sheetState.all);break;}
+    case 'opsall':if(sheetState.triageMkey)openTriagePick(sheetState.triageMkey,true);break;
     case 'triagecat':{const mk=sheetState.triageMkey;S.rules[mk]=el.dataset.cat;reapplyRule(mk);save();render();if(uncategorized().length)openTriage();else{closeSheet();toast('Всё разобрано');}break;}
     case 'opentx':openTx(el.dataset.id);break;
     case 'pickcat':pickCat(el.dataset.cat);break;
