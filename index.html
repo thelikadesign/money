@@ -649,15 +649,17 @@ function taxDeadlines(year){
   else out.push({date:`${y+1}-06-30`,title:`Декларация IRS за ${y}`,sub:`с 1 апреля по 30 июня ${y+1}`+(est.irs?` · налог ≈ ${fmt(est.irs)}`:''),ic:'📄'});
   return out.sort((a,b)=>a.date.localeCompare(b.date));
 }
-function pocketBalance(){const id=S.tax.pocket;if(!id)return null;for(const a of Object.values(S.accounts))for(const p of a.parts||[])if(p.id===id)return {bal:p.bal,name:S.partNames[id]||p.name};return null;}
+function pocketBalance(){const id=S.tax.pocket;if(!id)return null;for(const a of Object.values(S.accounts))for(const p of a.parts||[])if(p.id===id)return {bal:p.bal,name:partName(p)};return null;}
 /* ============ план: куда разложить доход ============ */
 // Пришёл доход от работы: сначала налоги, потом подушка безопасности, потом цели, остальное можно тратить.
 // Приложение только подсказывает суммы, деньги перекладываешь сама.
 const PLAN_COLORS={ss:'p8',irs:'p2',cushion:'p3',free:'ink-3'};
 const GOAL_COLORS=['p1','p7','p5','p9','p13','p10','p6','p4'];
 function partBal(id){if(!id)return null;for(const a of Object.values(S.accounts))for(const p of a.parts||[])if(p.id===id)return p.bal;return null;}
-function partLabel(id){for(const a of Object.values(S.accounts))for(const p of a.parts||[])if(p.id===id)return (S.partNames[id]||p.name);return '';}
-function pocketOptions(sel){const out=[];for(const a of accountsList())for(const p of a.parts||[])if(p.id&&p.type==='pocket')out.push(`<option value="${esc(p.id)}" ${sel===p.id?'selected':''}>${esc((S.partNames[p.id]||p.name)+' · '+bankOf(a.id).name+' · '+fmt(p.bal))}</option>`);return out;}
+function isGenericPart(n){return /^(Конверт|Основной счёт|Конверты)( [A-Z]{3})?$/.test(String(n||''));}
+function partName(p){return (isGenericPart(p.name)&&p.id&&S.partNames[p.id])||p.name;}
+function partLabel(id){for(const a of Object.values(S.accounts))for(const p of a.parts||[])if(p.id===id)return partName(p);return '';}
+function pocketOptions(sel){const out=[];for(const a of accountsList())for(const p of a.parts||[])if(p.id&&p.type==='pocket')out.push(`<option value="${esc(p.id)}" ${sel===p.id?'selected':''}>${esc(partName(p)+' · '+bankOf(a.id).name+' · '+fmt(p.bal))}</option>`);return out;}
 // Средние траты в месяц за последние три полных месяца
 function avgSpend(){
   const now=today();const months=[addMonths(now.slice(0,7),-1),addMonths(now.slice(0,7),-2),addMonths(now.slice(0,7),-3)];
@@ -770,7 +772,7 @@ function saveGoal(){
 }
 function openTaxSetup(){
   const y=taxYear();const t=S.tax;const exp=expectedIncome(y);
-  const pockets=[];for(const a of accountsList())for(const p of a.parts||[])if(p.id&&p.type==='pocket')pockets.push({id:p.id,name:(S.partNames[p.id]||p.name)+' · '+bankOf(a.id).name+' · '+fmt(p.bal)});
+  const pockets=[];for(const a of accountsList())for(const p of a.parts||[])if(p.id&&p.type==='pocket')pockets.push({id:p.id,name:partName(p)+' · '+bankOf(a.id).name+' · '+fmt(p.bal)});
   openSheet(`<h2>Налоги</h2><div class="sub">Эти данные хранятся только на этом телефоне.</div>
     <div class="field"><label>Год первого дохода в Португалии</label><input id="t-first" type="number" inputmode="numeric" placeholder="Например, 2021" value="${t.firstYear||''}"></div>
     <div class="field"><label>Доход за ${y} год, примерно, €</label><input id="t-exp" type="number" inputmode="decimal" placeholder="${exp.v?Math.round(exp.v):'Например, 30000'}" value="${t.expected[y]||''}"></div>
@@ -838,8 +840,8 @@ function acctCards(accts){
 function acctParts(a){
   const ic={main:'💳',pocket:'✉️',currency:'💱'};
   return `<div class="group"><h3><span>Внутри счёта</span></h3><div class="list">${a.parts.map(p=>{const e=toEur(p.bal,p.cur);
-    const nm=(p.id&&S.partNames[p.id])||p.name;const inner=`<div class="ic">${ic[p.type]||'💳'}</div><div class="tx"><div class="t">${esc(nm)}</div>${p.cur!=='EUR'?`<div class="s">${e==null?'курс пока неизвестен':'≈ '+fmtNeg(e)}</div>`:''}</div><div class="a num">${p.cur==='EUR'?fmtNeg(p.bal):esc(fmtCur(p.bal,p.cur))}</div>`;
-    return p.id?`<button class="row" data-act="renamepart" data-id="${esc(p.id)}" data-name="${esc(nm)}">${inner}</button>`:`<div class="row">${inner}</div>`;}).join('')}</div>${a.parts.some(p=>p.id&&p.type==='pocket')?`<p class="hint">Банк не передаёт названия конвертов. Нажми на строку, чтобы назвать её по-своему.</p>`:''}</div>`;
+    const nm=partName(p);const inner=`<div class="ic">${ic[p.type]||'💳'}</div><div class="tx"><div class="t">${esc(nm)}</div>${p.cur!=='EUR'?`<div class="s">${e==null?'курс пока неизвестен':'≈ '+fmtNeg(e)}</div>`:''}</div><div class="a num">${p.cur==='EUR'?fmtNeg(p.bal):esc(fmtCur(p.bal,p.cur))}</div>`;
+    return p.id&&isGenericPart(p.name)?`<button class="row" data-act="renamepart" data-id="${esc(p.id)}" data-name="${esc(nm)}">${inner}</button>`:`<div class="row">${inner}</div>`;}).join('')}</div>${a.parts.some(p=>p.id&&p.type==='pocket'&&isGenericPart(p.name))?`<p class="hint">Название этого конверта Revolut пока не прислал. Нажми на строку, чтобы назвать его.</p>`:''}</div>`;
 }
 function plural(n,a,b,c){const m=n%100;if(m>=11&&m<=19)return c;const l=n%10;if(l===1)return a;if(l>=2&&l<=4)return b;return c;}
 function emptyState(){return `<div class="empty"><div class="big">💶</div><p>Подключи банки, и балансы с операциями будут приходить сами. Или загрузи выписку Revolut в CSV.</p><div class="actions"><button class="btn" data-act="opensync">Подключить банки</button><button class="btn secondary" data-act="import">Загрузить выписку</button></div><p class="hint" style="margin-top:18px">В Revolut: счёт → Выписка → формат CSV → скачать.</p></div>`;}
