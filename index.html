@@ -872,7 +872,8 @@ function acctParts(a){
   const row=p=>{const e=toEur(p.bal,p.cur);const nm=partName(p);
     const inner=`<div class="ic">${p.type==='main'&&p.cur!=='EUR'?'💱':ic[p.type]||'💳'}</div><div class="tx"><div class="t">${esc(nm)}</div>${p.cur!=='EUR'&&p.bal?`<div class="s">${e==null?'курс пока неизвестен':'≈ '+fmtNeg(e)}</div>`:''}</div><div class="a num ${p.bal?'':'muted'}">${p.cur==='EUR'?fmtNeg(p.bal):esc(fmtCur(p.bal,p.cur))}</div>`;
     return p.id&&p.type==='pocket'&&isGenericPart(p.name)?`<button class="row" data-act="renamepart" data-id="${esc(p.id)}" data-name="${esc(nm)}">${inner}</button>`:`<div class="row">${inner}</div>`;};
-  const mains=a.parts.filter(p=>p.type!=='pocket').sort((x,y)=>(x.cur==='EUR'?0:1)-(y.cur==='EUR'?0:1)||y.bal-x.bal);
+  // пустые счета в другой валюте не показываем
+  const mains=a.parts.filter(p=>p.type!=='pocket'&&(p.cur==='EUR'||Math.abs(+p.bal)>0.004)).sort((x,y)=>(x.cur==='EUR'?0:1)-(y.cur==='EUR'?0:1)||y.bal-x.bal);
   const pockets=a.parts.filter(p=>p.type==='pocket').sort((x,y)=>y.bal-x.bal);
   const pocketsSum=pockets.reduce((s,p)=>s+(toEur(p.bal,p.cur)||0),0);
   return `${mains.length?`<div class="group"><h3><span>Счета</span></h3><div class="list">${mains.map(row).join('')}</div></div>`:''}
