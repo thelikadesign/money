@@ -316,7 +316,7 @@ function migrate(s){
   // работа на себя: весь доход от работы — «Зарплата», отдельный «Фриланс» не нужен
   s.cats=s.cats.filter(c=>c.id!=='freelance');for(const t of s.tx||[])if(t.cat==='freelance')t.cat='salary';
   for(const k in (s.rules||{}))if(s.rules[k]==='freelance')s.rules[k]='salary';
-  s.rules=s.rules||{};s.accounts=s.accounts||{};s.rates=s.rates||{};s.deleted=s.deleted||[];s.banks=s.banks||{};s.partNames=s.partNames||{};s.recurHide=s.recurHide||{};s.deposits=Array.isArray(s.deposits)?s.deposits:[];s.plan=Object.assign({cushion:{amount:5000,pct:20,pocket:'',saved:0},goals:[]},s.plan||{});{const c=s.plan.cushion;if(Array.isArray(c.steps)){if(!+c.amount)c.amount=+c.steps[0]||5000;delete c.steps;}if(!+c.amount)c.amount=5000;}s.tax=Object.assign({firstYear:null,coef:0.75,jovem:true,expected:{},installment:0,advance:0,pocket:'',owed:0,owedSince:'',coleta:{}},s.tax||{});if(+s.tax.advance&&!s.tax.advanceYear)s.tax.advanceYear=2026;
+  s.rules=s.rules||{};s.accounts=s.accounts||{};s.rates=s.rates||{};s.deleted=s.deleted||[];s.banks=s.banks||{};s.partNames=s.partNames||{};s.recurHide=s.recurHide||{};s.deposits=Array.isArray(s.deposits)?s.deposits:[];s.plan=Object.assign({cushion:{amount:5000,pct:20,pocket:'',saved:0},goals:[]},s.plan||{});{const c=s.plan.cushion;if(Array.isArray(c.steps)){if(!+c.amount)c.amount=+c.steps[0]||5000;delete c.steps;}if(!+c.amount)c.amount=5000;}s.tax=Object.assign({firstYear:null,coef:0.75,jovem:true,expected:{},installment:0,advance:0,pocket:'',owed:0,owedSince:'',coleta:{},advPaid:{}},s.tax||{});
   s.sync=Object.assign({url:'',key:'',last:'',err:''},s.sync||{});
   for(const t of s.tx)if(!t.acct)t.acct=t.src==='manual'?'manual':'revolut';
   s.tx=s.tx.filter(t=>!(t.src==='sync'&&beforeStart(t.acct,t.date)));
@@ -631,7 +631,20 @@ function jovemPct(year){const f=+S.tax.firstYear;if(!S.tax.jovem||!f||year<f)ret
 // Предналог (pagamentos por conta, ст. 102 CIRS) — это IRS этого же года, оплаченный заранее:
 // три платежа до 20 июля, сентября и декабря. Всего 65% от IRS позапрошлого года (coleta líquida),
 // каждый платёж — треть, округлённая вверх до евро. При расчёте IRS за год он вычитается.
-function advanceFor(year){const c=+(S.tax.coleta||{})[year-2];if(c>0)return Math.ceil(c*.65/3);return +S.tax.advanceYear===year?+S.tax.advance||0:0;}
+function advanceFor(year){const c=+(S.tax.coleta||{})[year-2];return c>0?Math.ceil(c*.65/3):0;}
+// Предналог, уже оплаченный за год: вписанный руками, иначе по сумме из расчёта за прошедшие сроки
+function advPaid(Y){const m=S.tax.advPaid||{};if(Y in m)return +m[Y]||0;const a=advanceFor(Y);if(!a)return 0;const t=today();return a*['07','09','12'].filter(mm=>`${Y}-${mm}-20`<t).length;}
+function dataFrom(){let m='';for(const t of S.tx){const d=String(t.date).slice(0,10);if(d&&(!m||d<m))m=d;}return m;}
+// IRS за год по «Зарплате» из приложения: сколько доплатить после декларации.
+// Если операции начинаются позже января, доход неполный — тогда берём доход за год из настроек.
+function irsBill(Y){
+  const got=workIncomes(Y).reduce((s,t)=>s+t.amount,0);const from=dataFrom();const full=!!from&&from<=`${Y}-01-31`;
+  const set=+S.tax.expected[Y]||0;const useSet=!full&&set>got;const gross=useSet?set:got;
+  const irs=Math.ceil(taxFor(gross,Y).irs);const paid=advPaid(Y);
+  return {Y,gross,full,from,useSet,ok:gross>0&&(full||useSet),irs,paid,due:Math.max(0,irs-paid),back:Math.max(0,paid-irs)};
+}
+// Какой счёт ближайший: до 31 августа — за прошлый год, потом — за текущий
+function billYear(){const y=taxYear();return today()<=`${y}-08-31`&&irsBill(y-1).ok?y-1:y;}
 function taxFor(gross,year){
   const ias=TAX.ias,coef=+S.tax.coef||.75;
   const ss=Math.min(TAX.ssRate*TAX.ssBase*gross,TAX.ssRate*12*ias*12);
@@ -668,13 +681,14 @@ function taxDeadlines(year){
   // квартальная декларация в соцстрах: до конца января, апреля, июля, октября
   for(const qm of [1,4,7,10,13]){const qy=qm>12?y+1:y,mm=qm>12?1:qm;const last=new Date(Date.UTC(qy,mm,0)).toISOString().slice(0,10);if(last>=t){out.push({date:last,title:'Квартальная декларация в соцстрах',sub:'доходы за прошлые 3 месяца',ic:'📝'});break;}}
   // авансовые платежи IRS: до 20 июля, сентября, декабря
-  for(const [mm,yy] of [[7,y],[9,y],[12,y],[7,y+1]]){const d=`${yy}-${z(mm)}-20`;if(d>=t){out.push({date:d,title:'Авансовый платёж IRS',sub:advanceFor(yy)?fmtR(advanceFor(yy))+' · треть от 65% IRS за '+(yy-2):'сумма придёт письмом из Finanças',ic:'💶'});break;}}
+  for(const [mm,yy] of [[7,y],[9,y],[12,y],[7,y+1]]){const d=`${yy}-${z(mm)}-20`;if(d>=t&&!(yy in (S.tax.advPaid||{}))){out.push({date:d,title:'Авансовый платёж IRS',sub:advanceFor(yy)?fmtR(advanceFor(yy))+' · треть от 65% IRS за '+(yy-2):'сумма придёт письмом из Finanças',ic:'💶'});break;}}
   // декларация и оплата IRS за прошлый год
   if(owedTax())out.push({date:t,title:`IRS за ${y-1} к оплате`,sub:fmt(owedTax())+' · реквизиты: Portal das Finanças → Movimentos financeiros → Emitir 2ª via',ic:'❗️'});
   const decl=`${y}-06-30`,pay=`${y}-08-31`;
-  if(t<=decl)out.push({date:decl,title:`Декларация IRS за ${y-1}`,sub:'с 1 апреля по 30 июня',ic:'📄'});
-  else if(t<=pay)out.push({date:pay,title:`Оплата IRS за ${y-1}`,sub:'до 31 августа',ic:'💶'});
-  else out.push({date:`${y+1}-06-30`,title:`Декларация IRS за ${y}`,sub:`с 1 апреля по 30 июня ${y+1}`+(est.irs?` · налог ≈ ${fmt(est.irs)}`:''),ic:'📄'});
+  const due=Y=>{const b=irsBill(Y);return b.ok&&!owedTax()?` · к оплате ≈ ${fmtR(b.due)}`:'';};
+  if(t<=decl)out.push({date:decl,title:`Декларация IRS за ${y-1}`,sub:'с 1 апреля по 30 июня'+due(y-1),ic:'📄'});
+  else if(t<=pay)out.push({date:pay,title:`Оплата IRS за ${y-1}`,sub:'до 31 августа'+due(y-1),ic:'💶'});
+  else out.push({date:`${y+1}-06-30`,title:`Декларация IRS за ${y}`,sub:`с 1 апреля по 30 июня ${y+1}`+due(y),ic:'📄'});
   return out.sort((a,b)=>a.date.localeCompare(b.date));
 }
 function pocketBalance(){const id=S.tax.pocket;if(!id)return null;for(const a of Object.values(S.accounts))for(const p of a.parts||[])if(p.id===id)return {bal:p.bal,name:partName(p)};return null;}
@@ -764,7 +778,7 @@ function renderPlan(){
     ${S.plan.goals.map((g,i)=>{const st=goalState(g);return progressRow('goaledit',i,g.e||'🎯',g.name||'Цель',st.saved,+g.target||0,`${fmt(st.saved)} из ${fmt(+g.target||0)}${st.gap?(st.left?` · ${fmt(st.need)} в месяц до ${g.date.split('-').reverse().join('.')}`:` · ${+g.pct||0}% с дохода`):' · накоплено'}`);}).join('')}
   </div>${!S.plan.goals.length?`<p class="hint">Добавь цель, например машину: сумму и к какому месяцу. Приложение посчитает, сколько откладывать с каждого дохода.</p>`:''}</div>
   <div class="group"><h3><span>Доходы от работы</span><span class="num">${incomes.length?fmt(incomes.reduce((s,t)=>s+t.amount,0)):''}</span></h3><div class="list">${incomes.length?incomes.slice(0,30).map(t=>`<button class="row" data-act="planpick" data-id="${t.id}" aria-pressed="${pick&&pick.id===t.id}"><div class="ic">💼</div><div class="tx"><div class="t">${esc(prettyTitle(t.title))}</div><div class="s">${shortDate(t.date)}${pick&&pick.id===t.id?' · показан выше':''}</div></div><div class="a num good">+${fmt(t.amount)}</div></button>`).join(''):`<div class="row"><div class="tx"><div class="s">Здесь появятся деньги от компаний и площадок вроде Upwork. Если доход не попал сюда, открой его в «Операциях» и выбери категорию «Зарплата».</div></div></div>`}</div></div>
-  <div class="group"><div class="list"><button class="row" data-act="taxes"><div class="ic">🧾</div><div class="tx"><div class="t">Налоги и сроки</div><div class="s">${S.tax.firstYear&&expectedIncome(year).v?Math.round(taxFor(expectedIncome(year).v,year).rate*100)+'% с дохода · ближайшие платежи':'Настроить'}</div></div><span class="chev">›</span></button></div></div>`;
+  <div class="group"><div class="list"><button class="row" data-act="taxes"><div class="ic">🧾</div><div class="tx"><div class="t">Налоги и сроки</div><div class="s">${S.tax.firstYear&&expectedIncome(year).v?(()=>{const Y=billYear(),b=irsBill(Y);return b.ok&&!(Y<year&&owedTax())?(b.back>0?`IRS за ${Y}: вернут ≈ ${fmtR(b.back)}`:`IRS за ${Y}: к оплате ≈ ${fmtR(b.due)}`):Math.round(taxFor(expectedIncome(year).v,year).rate*100)+'% с дохода · ближайшие платежи';})():'Настроить'}</div></div><span class="chev">›</span></button></div></div>`;
 }
 function openTaxes(){
   const year=taxYear();const exp=expectedIncome(year);
@@ -774,16 +788,30 @@ function openTaxes(){
     ${line('IRS Jovem',r.pct?Math.round(r.pct*100)+'% освобождено':'не применяется')}
     ${line('Облагается IRS',Math.round((+S.tax.coef||.75)*100)+'% дохода')}
     ${line('Соцстрах','21,4% от 70% дохода')}
+    ${billBlock()}
     ${advanceBlock(year)}
     <div class="group"><h3><span>Сроки</span></h3><div class="list">${taxDeadlines(year).map(d=>`<div class="row"><div class="ic">${d.ic}</div><div class="tx"><div class="t">${esc(d.title)}</div><div class="s">${esc(relDay(d.date)==='ожидается'?'сейчас':relDay(d.date))} · ${esc(d.sub)}</div></div></div>`).join('')}</div></div>
     <div class="actions"><button class="btn secondary block" data-act="taxsetup">Изменить данные</button></div>`);
+}
+// Сколько IRS заплатить после декларации: по доходам из приложения минус уже оплаченный предналог
+function billBlock(){
+  const Y=billYear(),y=taxYear();const b=irsBill(Y);
+  if(!b.gross||(Y<y&&owedTax()))return '';
+  const wrap=(t,sub,hints)=>`<div class="group"><h3><span>IRS за ${Y}</span></h3><div class="list"><div class="row"><div class="ic">🧾</div><div class="tx"><div class="t">${t}</div><div class="s">${esc(sub)}</div></div></div></div>${hints.map(h=>`<p class="hint">${esc(h)}</p>`).join('')}</div>`;
+  if(!b.ok)return Y===y?wrap(`Нужен доход за ${Y} целиком`,`в приложении операции только с ${shortDate(b.from)}`,[`Впиши доход за ${Y} в «Изменить данные», и я посчитаю, сколько IRS заплатить в ${Y+1}.`]):'';
+  const title=b.back>0?`Finanças вернут ≈ ${fmtR(b.back)}`:`К оплате в ${Y+1}: ≈ ${fmtR(b.due)}`;
+  const sub=[`доход ${fmtR(Math.round(b.gross))}`,`налог ${fmtR(b.irs)}`].concat(b.paid?[`предналог −${fmtR(b.paid)}`]:[]).join(' · ');
+  const hints=[];
+  if(!b.paid)hints.push(`Если за ${Y} уже платила предналог, впиши его в «Изменить данные», он вычтется.`);
+  hints.push((b.useSet?'Доход за год взят из настроек. ':Y===y?'Считаю по «Зарплате» с января, сумма обновляется с каждым доходом. ':'')+'Без вычетов за врачей, учёбу и аренду, поэтому скорее с запасом.');
+  return wrap(title,sub,hints);
 }
 function advanceBlock(year){
   const t=today();const rows=[];
   for(const Y of [year,year+1]){const a=advanceFor(Y);if(!a||`${Y}-12-20`<t)continue;
     rows.push(`<div class="row"><div class="ic">💶</div><div class="tx"><div class="t">${Y}: 3 платежа по ${fmtR(a)}</div><div class="s">до 20 июля, 20 сентября и 20 декабря · всего ${fmtR(a*3)}</div></div></div>`);}
-  if(!advanceFor(year+1))rows.push(`<button class="row" data-act="taxsetup"><div class="ic">＋</div><div class="tx"><div class="t">Впиши IRS за ${year-1}</div><div class="s">Посчитаю предналог на ${year+1}</div></div><span class="chev">›</span></button>`);
-  return `<div class="group"><h3><span>Предналог</span></h3><div class="list">${rows.join('')}</div><p class="hint">Это IRS за тот же год, оплаченный заранее, а не отдельный налог. Он уже входит в процент IRS, отдельно откладывать не нужно. Если предналог больше налога, приложение откладывает по предналогу, а лишнее Finanças вернёт после декларации.</p></div>`;
+  if(!rows.length)return '';
+  return `<div class="group"><h3><span>Предналог</span></h3><div class="list">${rows.join('')}</div><p class="hint">Часть IRS за тот же год, заплаченная заранее. Вычитается из налога после декларации.</p></div>`;
 }
 function openCushion(){
   const c=S.plan.cushion;const cs=cushionState();const pk=pocketOptions(c.pocket);
@@ -823,6 +851,7 @@ function openTaxSetup(){
     <div class="seg" style="margin-top:0"><button data-act="taxcoef" data-v="0.75" class="${(+t.coef||.75)===.75?'on':''}">Дизайн и др. профессии</button><button data-act="taxcoef" data-v="0.35" class="${+t.coef===.35?'on':''}">Другие услуги</button></div>
     <div class="toggle"><span>IRS Jovem</span><button class="sw ${t.jovem?'on':''}" data-act="taxjovem" role="switch" aria-checked="${!!t.jovem}"></button></div>
     <div class="field"><label>IRS за ${y-1} к оплате сейчас, €</label><input id="t-owed" type="number" inputmode="decimal" placeholder="Если уже оплачено, оставь пустым" value="${t.owed||''}"></div>
+    <div class="field"><label>Предналог за ${billYear()}, уже оплачено всего, €</label><input id="t-advpaid" type="number" inputmode="decimal" placeholder="Сумма всех платежей за год" value="${billYear() in (t.advPaid||{})?t.advPaid[billYear()]:''}"></div>
     <div class="field"><label>Рассрочка по соцстраху в месяц, €</label><input id="t-inst" type="number" inputmode="decimal" placeholder="Если нет, оставь пустым" value="${t.installment||''}"></div>
     <div class="field"><label>IRS за ${y-1} год всего, €</label><input id="t-coleta" type="number" inputmode="decimal" placeholder="Строка «Coleta líquida» в расчёте Finanças" value="${(t.coleta||{})[y-1]||''}"></div>
     ${pockets.length?`<div class="field"><label>Конверт, куда откладываешь на налоги</label><select id="t-pocket"><option value="">Нет</option>${pockets.map(p=>`<option value="${esc(p.id)}" ${t.pocket===p.id?'selected':''}>${esc(p.name)}</option>`).join('')}</select></div>`:''}
@@ -834,6 +863,7 @@ function readTaxFields(){
   const e=parseNum(g('t-exp').value);if(e>0)S.tax.expected[y]=Math.round(e);else delete S.tax.expected[y];
   {const o=Math.max(0,parseNum(g('t-owed').value));if(o!==+S.tax.owed)S.tax.owedSince=today();S.tax.owed=o;}
   S.tax.installment=Math.max(0,parseNum(g('t-inst').value));
+  {const v=g('t-advpaid').value.trim(),Y=billYear();S.tax.advPaid=S.tax.advPaid||{};if(v!=='')S.tax.advPaid[Y]=Math.max(0,parseNum(v));else delete S.tax.advPaid[Y];}
   {const c=Math.max(0,parseNum(g('t-coleta').value));S.tax.coleta=S.tax.coleta||{};if(c)S.tax.coleta[y-1]=c;else delete S.tax.coleta[y-1];}
   if(g('t-pocket'))S.tax.pocket=g('t-pocket').value;
 }
