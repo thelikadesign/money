@@ -251,6 +251,7 @@ const DEFAULT_CATS=[
   {id:'gifts',name:'Подарки',e:'🎁',c:'p10',k:'expense'},
   {id:'cash',name:'Наличные',e:'💵',c:'p12',k:'expense'},
   {id:'transfers',name:'Переводы людям',e:'↗️',c:'p14',k:'expense'},
+  {id:'taxes',name:'Налоги',e:'🧾',c:'p16',k:'expense'},
   {id:'debt',name:'Долг',e:'💸',c:'p8',k:'expense'},
   {id:'other',name:'Другое',e:'📦',c:'p14',k:'expense'},
   {id:'salary',name:'Зарплата',e:'💼',c:'p6',k:'income'},
@@ -258,6 +259,9 @@ const DEFAULT_CATS=[
   {id:'transfer_in',name:'Переводы от людей',e:'↙️',c:'p14',k:'income'},
   {id:'other_in',name:'Другой доход',e:'✨',c:'p14',k:'income'},
 ];
+// Платежи государству: IRS и предналог в Finanças, взносы в соцстрах
+const TAX_RE=/autoridade tribut|\bfinancas\b|portal das financas|\bdgci\b|pagamentos? (ao|do) estado|seguranca social|seg\.? ?social|\bigfss\b|instituto de gestao financeira/;
+function isTaxPay(t){return t.kind==='expense'&&TAX_RE.test(norm(String(t.mkey||'')+' '+t.title+' '+(t.desc||'')));}
 const BUILTIN_RULES=[
   ['debt',/\bmrcr\b|mercuryo/],
   ['dog',/lingua de gat|\bvet\b|veterinar|cl[ií]nica vet|\bpet\b|petbom|pet bom|panda pet|zooplus|tiendanimal|kiwoko|animalife/],
@@ -442,6 +446,7 @@ function baseKind(t){return t.amount<0||(t.sub||'').startsWith('возврат')
 function resolveCat(t){
   if(t.kind==='transfer'||S.rules[t.mkey]==='__own')return null;
   if(S.rules[t.mkey]!==undefined)return S.rules[t.mkey];
+  if(isTaxPay(t))return 'taxes';
   const who=personCat(t);if(who)return who;
   if(t.kind==='income'&&isCompany(t))return 'salary';
   if(t.mkey!=='atm'&&t.mkey!=='internal'&&!t.mkey.startsWith('to:')&&!t.mkey.startsWith('from:')){
@@ -475,6 +480,7 @@ function applyPeople(){
       t.kind='expense';t.cat=f.cat;t.sub=t.sub?t.sub+' · '+f.note:f.note;t.fix=true;t.locked=true;break;
     }
     if(t.kind==='income'&&S.rules[t.mkey]===undefined&&(!t.cat||['transfer_in','other_in'].includes(t.cat))&&isCompany(t)){t.cat='salary';continue;}
+    if(!t.locked&&S.rules[t.mkey]===undefined&&(!t.cat||['other','transfers','home'].includes(t.cat))&&isTaxPay(t)){t.cat='taxes';continue;}
     if(!t.cat&&!t.locked&&t.kind==='expense'&&S.rules[t.mkey]===undefined){const c=resolveCat(t);if(c){t.cat=c;continue;}}
     if(t.fix||S.rules[t.mkey]!==undefined||!personRule(t))continue;
     const c=resolveCat(t);if(c!==t.cat)t.cat=c;
