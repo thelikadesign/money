@@ -260,7 +260,7 @@ const DEFAULT_CATS=[
   {id:'other_in',name:'Другой доход',e:'✨',c:'p14',k:'income'},
 ];
 // Платежи государству: IRS и предналог в Finanças, взносы в соцстрах
-const TAX_RE=/autoridade tribut|\bfinancas\b|portal das financas|\bdgci\b|pagamentos? (ao|do) estado|seguranca social|seg\.? ?social|\bigfss\b|instituto de gestao financeira/;
+const TAX_RE=/autoridade tribut|\bfinancas\b|portal das financas|\bdgci\b|\bpag(amentos?|to|s)?\b\.? ?(ao |do |de )?estado\b|\bduc\b|\bimpostos?\b(?! ?(do |de |s\.? ?)?selo)|seguranca social|seg\.? ?social|\bigfss\b|instituto de gestao financeira/;
 function isTaxPay(t){return t.kind==='expense'&&TAX_RE.test(norm(String(t.mkey||'')+' '+t.title+' '+(t.desc||'')));}
 // Медицинская страховка — это «Здоровье», хотя в названии есть «seguros»
 const HEALTH_RE=/\bfidelidade\b|\bmulticare\b|\bmedis\b|\badvance ?care\b/;
@@ -472,8 +472,22 @@ function importList(list){
   applyPeople();
   save();return {added,updated,dup};
 }
+// Деньги пришли в один мой банк, а из другого та же сумма ушла «между своими» не раньше чем за 3 дня: это не доход.
+// Каждую пару ищем один раз, поэтому ручную правку потом не перебиваем.
+function pairOwn(){
+  const used=new Set(S.tx.map(t=>t.pair).filter(Boolean));
+  const out=S.tx.filter(t=>t.src==='sync'&&t.kind==='transfer'&&t.amount<0);
+  for(const t of S.tx){
+    if(t.src!=='sync'||t.kind!=='income'||t.locked||t.fix||t.pair||S.rules[t.mkey]!==undefined||isCompany(t))continue;
+    const day=dnum(t.date.slice(0,10));
+    const a=out.find(o=>o.acct!==t.acct&&!used.has(o.key)&&Math.abs(o.amount+t.amount)<0.005&&day-dnum(o.date.slice(0,10))>=0&&day-dnum(o.date.slice(0,10))<=3);
+    if(!a)continue;
+    used.add(a.key);t.pair=a.key;t.kind='transfer';t.cat=null;t.sub=t.sub||t.title;t.title='Между своими счетами';
+  }
+}
 // Раскладывает уже загруженные переводы людям по правилам выше. Ручные правки не трогает.
 function applyPeople(){
+  pairOwn();
   for(const t of S.tx){
     if(t.locked||t.kind==='transfer'||t.fix)continue;
     const amt=String(Math.round(t.amount*100)/100);
@@ -1298,10 +1312,20 @@ function renderBanks(){
     ${S.sync.err?`<p class="hint">${esc(S.sync.err)}</p>`:S.sync.last?`<p class="hint">Обновлено ${ago(S.sync.last)}.</p>`:''}
     <div class="actions"><button class="btn block" data-act="sync">Обновить</button><button class="btn secondary block" data-act="closesheet">Закрыть</button><button class="btn danger block" data-act="syncoff">Выйти</button></div>`);
 }
+function isHomeApp(){return navigator.standalone===true||matchMedia('(display-mode: standalone)').matches;}
+// Caixadirecta после подтверждения возвращает в Safari. Вход, начатый в приложении с экрана «Домой», там теряется,
+// поэтому всю дорогу проходим в Safari: отсюда только ссылка.
+function openBankLink(id,url){
+  const step=(n,t,sub)=>`<div class="row"><div class="ic">${n}</div><div class="tx"><div class="t">${t}</div><div class="s">${sub}</div></div></div>`;
+  sheetState={kind:'banklink',url};
+  openSheet(`<h2>Подключить ${esc(BANKS[id].name)}</h2><div class="sub">Подтвердить доступ нужно в Safari. Ссылка действует около часа.</div>
+    <div class="list">${step(1,'Скопируй ссылку','кнопка ниже')}${step(2,'Вставь её в Safari','в адресную строку')}${step(3,'Войди и подтверди',`в конце будет «${esc(BANKS[id].name)} подключён»`)}</div>
+    <div class="actions"><button class="btn block" data-act="copybanklink">Скопировать ссылку</button><button class="btn secondary block" data-act="closesheet">Закрыть</button></div>`);
+}
 async function bankConnect(id){
   toast('Открываю '+BANKS[id].name+'…');
   const d=await api('/bank/start?bank='+encodeURIComponent(id));
-  if(d&&d.ok&&d.url){location.href=d.url;}else toast((d&&d.error)||'Не получилось начать подключение');
+  if(d&&d.ok&&/^https:\/\//.test(d.url)){if(id==='caixa'&&isHomeApp())openBankLink(id,d.url);else location.href=d.url;}else toast((d&&d.error)||'Не получилось начать подключение');
 }
 async function bankUnlink(id){
   if(!confirm('Отключить '+BANKS[id].name+'? Уже загруженные операции останутся.'))return;
@@ -1418,6 +1442,7 @@ document.addEventListener('click',e=>{
     case 'depdel':{if(confirm('Удалить вклад из приложения? В банке ничего не изменится.')){S.deposits=S.deposits.filter(x=>x.id!==sheetState.dep);save();closeSheet();render(true);}break;}
     case 'renamepart':{const v=prompt('Название',el.dataset.name||'');if(v!==null){const n=v.trim().slice(0,40);if(n)S.partNames[el.dataset.id]=n;else delete S.partNames[el.dataset.id];save();render(true);}break;}
     case 'bankconnect':bankConnect(el.dataset.bank);break;
+    case 'copybanklink':navigator.clipboard.writeText(sheetState.url).then(()=>toast('Скопировано, теперь открой Safari'),()=>prompt('Скопируй ссылку',sheetState.url));break;
     case 'bankunlink':bankUnlink(el.dataset.bank);break;
     case 'toggleapply':sheetState.applyAll=!sheetState.applyAll;renderTxSheet();break;
     case 'toggleexcl':{const t=S.tx.find(x=>x.id===sheetState.id);t.excluded=!t.excluded;save();renderTxSheet();render();break;}
