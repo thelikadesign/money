@@ -262,6 +262,9 @@ const DEFAULT_CATS=[
 // Платежи государству: IRS и предналог в Finanças, взносы в соцстрах
 const TAX_RE=/autoridade tribut|\bfinancas\b|portal das financas|\bdgci\b|pagamentos? (ao|do) estado|seguranca social|seg\.? ?social|\bigfss\b|instituto de gestao financeira/;
 function isTaxPay(t){return t.kind==='expense'&&TAX_RE.test(norm(String(t.mkey||'')+' '+t.title+' '+(t.desc||'')));}
+// Медицинская страховка — это «Здоровье», хотя в названии есть «seguros»
+const HEALTH_RE=/\bfidelidade\b|\bmulticare\b|\bmedis\b|\badvance ?care\b/;
+function isHealthPay(t){return t.kind==='expense'&&HEALTH_RE.test(norm(String(t.mkey||'')+' '+t.title+' '+(t.desc||'')));}
 const BUILTIN_RULES=[
   ['debt',/\bmrcr\b|mercuryo/],
   ['dog',/lingua de gat|\bvet\b|veterinar|cl[ií]nica vet|\bpet\b|petbom|pet bom|panda pet|zooplus|tiendanimal|kiwoko|animalife/],
@@ -447,6 +450,7 @@ function resolveCat(t){
   if(t.kind==='transfer'||S.rules[t.mkey]==='__own')return null;
   if(S.rules[t.mkey]!==undefined)return S.rules[t.mkey];
   if(isTaxPay(t))return 'taxes';
+  if(isHealthPay(t))return 'health';
   const who=personCat(t);if(who)return who;
   if(t.kind==='income'&&isCompany(t))return 'salary';
   if(t.mkey!=='atm'&&t.mkey!=='internal'&&!t.mkey.startsWith('to:')&&!t.mkey.startsWith('from:')){
@@ -480,7 +484,7 @@ function applyPeople(){
       t.kind='expense';t.cat=f.cat;t.sub=t.sub?t.sub+' · '+f.note:f.note;t.fix=true;t.locked=true;break;
     }
     if(t.kind==='income'&&S.rules[t.mkey]===undefined&&(!t.cat||['transfer_in','other_in'].includes(t.cat))&&isCompany(t)){t.cat='salary';continue;}
-    if(!t.locked&&S.rules[t.mkey]===undefined&&(!t.cat||['other','transfers','home'].includes(t.cat))&&isTaxPay(t)){t.cat='taxes';continue;}
+    if(!t.locked&&S.rules[t.mkey]===undefined&&(!t.cat||['other','transfers','home'].includes(t.cat))&&(isTaxPay(t)||isHealthPay(t))){t.cat=isTaxPay(t)?'taxes':'health';continue;}
     if(!t.cat&&!t.locked&&t.kind==='expense'&&S.rules[t.mkey]===undefined){const c=resolveCat(t);if(c){t.cat=c;continue;}}
     if(t.fix||S.rules[t.mkey]!==undefined||!personRule(t))continue;
     const c=resolveCat(t);if(c!==t.cat)t.cat=c;
