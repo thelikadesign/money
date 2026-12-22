@@ -1220,12 +1220,13 @@ function openAdd(){
 function renderAdd(){
   const today=new Date();const d=today.getFullYear()+'-'+String(today.getMonth()+1).padStart(2,'0')+'-'+String(today.getDate()).padStart(2,'0');
   openSheet(`<h2>Новая операция</h2>
+    <button class="banner" data-act="paste" style="margin:12px 0 16px"><span>Вставить списком</span><span class="arrow">›</span></button>
     <div class="seg"><button data-act="addkind" data-k="expense" class="${sheetState.kind==='expense'?'on':''}">Расход</button><button data-act="addkind" data-k="income" class="${sheetState.kind==='income'?'on':''}">Доход</button></div>
     <div class="field"><label>Сумма, €</label><input id="f-amt" type="number" inputmode="decimal" step="0.01" min="0" placeholder="0,00" value="${sheetState.amt||''}"></div>
     <div class="field"><label>Название</label><input id="f-title" type="text" placeholder="Например, рынок или кофе" value="${esc(sheetState.title||'')}"></div>
     <div class="field"><label>Дата</label><input id="f-date" type="date" value="${sheetState.date||d}"></div>
     ${catGrid(sheetState.kind,sheetState.cat,'addcat')}
-    <div class="actions"><button class="btn block" data-act="addsave">Добавить</button><button class="btn secondary block" data-act="paste">Вставить списком</button></div>`);
+    <div class="actions"><button class="btn block" data-act="addsave">Добавить</button></div>`);
 }
 /* Несколько операций текстом: «8 дек - 45,90 - аптека», по одной в строке */
 const MONTHS_RU=['янв','фев','мар','апр','ма','июн','июл','авг','сен','окт','ноя','дек'];
